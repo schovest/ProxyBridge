@@ -268,7 +268,9 @@ jobs:
 
     - name: End-to-end tests with the real kernel datapath (best effort)
       # Needs root, cgroup v2 and a BTF kernel. GitHub-hosted runners usually have them, but this is not guaranteed,
-      # so a failure here is reported in the job summary without failing the build.
+      # so a failure here is reported in the job summary without failing the build. Release builds skip it: the
+      # push CI already runs the full suite and a release should only wait for the artifacts.
+      if: ${{ !inputs.release }}
       continue-on-error: true
       timeout-minutes: 30
       run: |

@@ -78,8 +78,11 @@ iOS 代码未改动。
 
 1. 修改版本号（`Windows\gui\res\resource.h`、`app.manifest`、`ProxyBridge.nsi`、
    CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows\tests\run_tests.ps1` 有一致性检查）。
-2. 在 Windows 上构建 `ProxyBridge-Setup-X.Y.Z.exe`。
-3. 在 fork 的 GitHub Releases 发布安装包。
+2. 在 Windows 上构建 `ProxyBridge-Setup-X.Y.Z.exe`（或推送后让 `Build Windows` 工作流构建）。
+3. 发布 Release：推荐在 Actions 里手动运行 **Publish Windows release**，填入 tag（如
+   `v4.5.0`）和 `Build Windows` 的运行 ID；它会在 GitHub 的运行器上下载构建产物、校验
+   安装包版本并创建 Release。也可以直接推送 `vX.Y.Z` tag，工作流会自动找该提交最近一次
+   成功的 `Build Windows` 并发布。
 4. 编辑 [`proxybridge.json`](proxybridge.json)：
    ```json
    {

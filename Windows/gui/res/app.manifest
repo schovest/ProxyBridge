@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="4.4.0.0" processorArchitecture="*" name="InterceptSuite.ProxyBridge.NativeGUI" type="win32"/>
+  <assemblyIdentity version="4.5.0.0" processorArchitecture="*" name="InterceptSuite.ProxyBridge.NativeGUI" type="win32"/>
   <!-- Administrator: ProxyBridge manages a machine-wide WinDivert engine, the
        ProxyBridgeSvc service and a per-user Task Scheduler autostart task. Manual launches
        show the normal UAC prompt; the autostart task is registered with highest privileges

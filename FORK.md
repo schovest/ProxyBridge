@@ -1,8 +1,9 @@
 # ProxyBridge Fork — Windows 任务计划开机自启
 
 本仓库是 [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的
-fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改动集中在 Windows GUI、
-安装器、测试和文档；引擎、服务、CLI、macOS / Linux / Android / iOS 代码未改动。
+fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.5.0**。改动集中在 Windows GUI、
+服务（`ProxyBridgeSvc`）、CLI、安装器、测试和文档；引擎核心、macOS / Linux / Android /
+iOS 代码未改动。
 
 ## 本 fork 增加了什么
 
@@ -34,6 +35,26 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
    - `RunLevel = HighestAvailable`：任务计划里勾选“使用最高权限运行”
    - 登录触发器延迟 5 秒，避开登录瞬间桌面/托盘尚未就绪的问题
 
+4. **新增 Windows 服务模式：开机即代理，无需登录 GUI**
+   - 菜单位置：**设置 → 服务模式（开机启动）**（英文：`Service Mode (start at boot)`）
+   - 启用时把当前活动配置快照到
+     `%ProgramData%\ProxyBridge\service.pbprofile`；`ProxyBridgeSvc` 在开机时（用户登录
+     之前，以 `LocalSystem` 身份）读取快照、加载 WinDivert 引擎并持续代理。关闭 GUI 后引擎
+     继续运行，不需要登录、不需要托盘图标
+   - 打开 GUI 时会连接服务，重置服务引擎并应用当前配置，同时更新快照；关闭 GUI 后服务会
+     从快照重建引擎，避免 GUI 中途崩溃留下半套配置
+   - 服务模式是整机级别的。启用后会删除 `ProxyBridge` 登录任务，**开机时运行**和
+     **开机时最小化**会置灰；关闭服务模式后恢复这两个选项，引擎在 GUI 关闭时停止，可重新
+     勾选登录自启
+   - 安全性：`%ProgramData%\ProxyBridge` 由安装器创建，ACL 仅允许 `SYSTEM` 和
+     `Administrators`（快照中包含代理密码），普通用户不可读。服务运行日志写入
+     `%ProgramData%\ProxyBridge\service.log`（没有 GUI 客户端连接时）
+   - CLI 增加 `--service-install <profile>`、`--service-start`、`--service-stop`、
+     `--service-status`、`--service-uninstall`；`--service-install` 会复制快照、删除登录
+     任务并重启服务使其立即生效。这些命令需要管理员权限，但不会创建/删除 Windows 服务
+     （服务本身由安装器注册）
+   - 服务模式需要已安装的 `ProxyBridgeSvc`；便携版（未安装服务）不能启用
+
 ## 仓库与更新源（避免被官方覆盖）
 
 - GitHub fork：<https://github.com/schovest/ProxyBridge>
@@ -45,8 +66,8 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
   `https://raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json`
 - Windows CLI 的 `--update` 也改为查询本 fork 的 GitHub Releases API
   （`/repos/schovest/ProxyBridge/releases/latest`），不会下载官方安装包。
-- 当前 feed 的 `version` 是 `4.4.0`，`download` 指向本 fork `v4.4.0` Release 的
-  `ProxyBridge-Setup-4.4.0.exe`；没有官方下载地址，官方更新器不会再覆盖本 fork。
+- 当前 feed 的 `version` 是 `4.5.0`，`download` 指向本 fork `v4.5.0` Release 的
+  `ProxyBridge-Setup-4.5.0.exe`；没有官方下载地址，官方更新器不会再覆盖本 fork。
 - 更新器已允许 HTTP 重定向，因此 `download` 可以直接填 GitHub Releases 的安装包地址
   （GitHub 会 302 到 `objects.githubusercontent.com`）。
 - Linux / macOS 代码未改动，它们的更新检查仍指向上游 feed；本 fork 的 Windows 构建不受
@@ -81,8 +102,11 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
    在 UAC 提示中确认。
 2. **设置 → 开机时运行**：创建任务计划任务（勾选“使用最高权限运行”）。菜单会显示勾选状态。
 3. 如果需要登录后直接收进托盘，再勾选 **设置 → 开机时最小化**。
-4. 关闭“开机时运行”会删除任务、迁移标记和旧 Run 值。
-5. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，应用下次启动会自动重建。
+4. 需要**开机即代理、无需登录 GUI** 时，勾选 **设置 → 服务模式（开机启动）**。这会写入
+   服务模式快照、删除登录任务；关闭 GUI 后服务继续代理。关闭服务模式后恢复登录自启选项。
+5. 关闭“开机时运行”会删除任务、迁移标记和旧 Run 值。
+6. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，应用下次启动会自动重建。
+   服务模式快照在升级时保留，服务启动后继续使用。
 
 ## 任务计划 XML 的关键片段
 
@@ -177,7 +201,7 @@ schtasks /Query /TN "ProxyBridge" /XML | more
   任务；每个用户的 `settings.json` 和配置是独立的。
 - **更新器**：`帮助 → 检查更新` 已改为读取本 fork 的 `proxybridge.json`，CLI 的
   `--update` 也查询本 fork 的 Releases，不再提供官方安装包。已经安装的旧版（仍是官方
-  feed）需要手动安装一次本 fork 的 4.4.0 安装包，之后才会走 fork 更新。
-- **版本号**：本 fork 版本为 4.4.0。后续发布请同步修改 `resource.h`、`app.manifest`、
-  `ProxyBridge.nsi`、CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows/tests/run_tests.ps1`
-  有版本一致性检查。
+  feed）需要手动安装一次本 fork 的 4.5.0 安装包，之后才会走 fork 更新。
+- **版本号**：本 fork 版本为 4.5.0。后续发布请同步修改 `resource.h`、`app.manifest`、
+  `app.test.manifest`、`ProxyBridge.nsi`、CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；
+  `Windows/tests/run_tests.ps1` 有版本一致性检查。

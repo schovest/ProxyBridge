@@ -1,8 +1,8 @@
 {
   "windows": {
-    "version": "4.4.0",
-    "download": "https://github.com/schovest/ProxyBridge/releases/download/v4.4.0/ProxyBridge-Setup-4.4.0.exe",
-    "release_notes": "https://github.com/schovest/ProxyBridge/releases/tag/v4.4.0",
+    "version": "4.5.0",
+    "download": "https://github.com/schovest/ProxyBridge/releases/download/v4.5.0/ProxyBridge-Setup-4.5.0.exe",
+    "release_notes": "https://github.com/schovest/ProxyBridge/releases/tag/v4.5.0",
     "release_date": "2026-12-04"
   }
 }

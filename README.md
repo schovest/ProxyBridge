@@ -55,8 +55,9 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 </p>
 
 > This repository is a fork of [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge).
-> See [FORK.md](FORK.md) for the Windows Task Scheduler autostart / start-minimized changes and
-> the fork-specific update feed.
+> See [FORK.md](FORK.md) for the Windows Task Scheduler autostart / start-minimized changes,
+> the administrator-manifest / highest-privileges task changes, the Windows service mode
+> (boot-time proxy without a GUI login), and the fork-specific update feed.
 
 The Android app is in closed testing on Google Play. To get access, join the [ProxyBridge testers group](https://groups.google.com/g/proxybridge-testers) with the Google account you use on your phone, then install the app from Google Play. You can also build it from source, see [Android](Android/README.md).
 

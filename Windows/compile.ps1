@@ -270,11 +270,12 @@ if ($success) {
 
     # ── Build engine service ─────────────────────────────────────────────────
     # ProxyBridgeSvc.exe runs as LocalSystem (registered by the installer) and owns
-    # ProxyBridgeCore.dll / WinDivert, so ProxyBridge.exe itself does not need admin.
+    # ProxyBridgeCore.dll / WinDivert. It also loads the service-mode profile at boot, so it
+    # compiles the GUI's profile parser as well.
     Write-Host "`nBuilding service..." -ForegroundColor Green
     if ($script:foundVcvarsPath -and (Test-Path $script:foundVcvarsPath)) {
         $svcArgs = "/nologo /O2 /GL /Gy /W4 /MT /GS /guard:cf /sdl /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE " +
-                   "src\service\pb_service.c src\service\svc.res " +
+                   "src\service\pb_service.c src\service\svc.res gui\profile\profile.c " +
                    "/link /LTCG /OPT:REF /OPT:ICF /RELEASE /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /guard:cf /CETCOMPAT /SUBSYSTEM:CONSOLE " +
                    "advapi32.lib " +
                    "/OUT:ProxyBridgeSvc.exe"

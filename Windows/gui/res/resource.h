@@ -6,11 +6,11 @@
 // (exe Properties → Details). Also mirror the numeric form in res\app.manifest's
 // <assemblyIdentity version="..."> when bumping.
 #define PB_VER_MAJOR 4
-#define PB_VER_MINOR 4
+#define PB_VER_MINOR 5
 #define PB_VER_PATCH 0
 #define PB_VER_BUILD 0
-#define PB_VER_STR   "4.4.0"     // narrow, for the .rc VERSIONINFO strings
-#define PB_VER_STRW  L"4.4.0"    // wide, for the C/About UI
+#define PB_VER_STR   "4.5.0"     // narrow, for the .rc VERSIONINFO strings
+#define PB_VER_STRW  L"4.5.0"    // wide, for the C/About UI
 
 #define IDI_APPICON                 101
 
@@ -29,6 +29,7 @@
 #define IDM_PROXY_ENABLE            226   // main on/off switch
 #define IDM_SET_LOGALL              227   // log every connection (no de-duplication)
 #define IDM_SET_STARTMIN            228   // start the logon task minimized (in the tray)
+#define IDM_SET_SERVICEMODE         229   // run the engine from the service at boot (no GUI login)
 #define IDM_PROFILE_RENAME          244
 
 // Log Filters (list) dialog

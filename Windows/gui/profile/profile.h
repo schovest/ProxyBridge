@@ -95,10 +95,24 @@ void PB_SetStartWithWindows(BOOL enable);
 BOOL PB_GetStartMinimized(void);
 void PB_SetStartMinimized(BOOL enable);
 
+// settings.json - Windows service mode (the service loads the %ProgramData% snapshot at boot).
+BOOL PB_GetServiceMode(void);
+void PB_SetServiceMode(BOOL enable);
+
 // *.pbprofile. Load fills defaults if the file is missing/invalid.
 void PB_ProfileDefaults(PBProfile* p, const wchar_t* name);
 void PB_ProfileLoad(const wchar_t* name, PBProfile* p);
 BOOL PB_ProfileSave(const wchar_t* name, const PBProfile* p);
+
+// Service mode: a snapshot of the active profile that ProxyBridgeSvc loads at boot. The file
+// lives under %ProgramData%\ProxyBridge, which the installer locks down to SYSTEM and
+// Administrators (it contains proxy credentials). The GUI (administrator) writes it; the
+// service (SYSTEM) reads it.
+void PB_ServiceProfilePath(wchar_t* out, int cch);
+BOOL PB_ServiceProfileExists(void);
+BOOL PB_ServiceProfileDelete(void);
+BOOL PB_ProfileLoadFile(const wchar_t* path, PBProfile* p);          // like PB_ProfileLoad, explicit path
+BOOL PB_ProfileSaveCopy(const wchar_t* name, const wchar_t* destPath); // copy a saved profile file
 
 // Management.
 int  PB_ProfileList(wchar_t names[][PB_NAME_MAX], int maxNames);   // returns count

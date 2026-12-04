@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="4.4.0.0" processorArchitecture="*" name="InterceptSuite.ProxyBridge.NativeGUI.Test" type="win32"/>
+  <assemblyIdentity version="4.5.0.0" processorArchitecture="*" name="InterceptSuite.ProxyBridge.NativeGUI.Test" type="win32"/>
   <!-- Test-only copy of app.manifest. The real GUI is requireAdministrator; the console test
        executables built by tests\run_tests.ps1 must stay asInvoker so a test run does not
        prompt for UAC. Keep the dependencies and DPI settings below in sync with app.manifest;

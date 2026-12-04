@@ -69,6 +69,37 @@ int main(void)
 
     /* ================= request handler ================= */
     begin(PBOP_HELLO);                                   CHECK(run(&ret) && ret == PB_PROTO_VERSION && PB_PROTO_VERSION >= 5);
+    begin(PBOP_SERVICE_MODE_GET);                        CHECK(run(&ret) && ret == 0);
+    begin(PBOP_SERVICE_MODE_ENABLE);                     CHECK(run(&ret) && ret == 1 && g_serviceMode == 1);
+    g_serviceMode = 0;                                   /* leave the process in its default state */
+    /* service mode: the saved PBProfile is mapped to the same engine calls as the GUI */
+    {
+        static PBProfile sp;
+        PB_ProfileDefaults(&sp, L"Service");
+        lstrcpynW(sp.cfg[0].type, L"SOCKS5", 16);
+        lstrcpynW(sp.cfg[0].host, L"127.0.0.1", 128);
+        lstrcpynW(sp.cfg[0].port, L"1080", 16);
+        lstrcpynW(sp.cfg[0].user, L"alice", 128);
+        lstrcpynW(sp.cfg[0].pass, L"pw", 128);
+        sp.cfg[0].sendDomain = 1; sp.cfg[0].storedId = 7; sp.cfgCount = 1;
+        lstrcpynW(sp.rule[0].proc, L"chrome.exe", PB_APPS_MAX);
+        lstrcpynW(sp.rule[0].hosts, L"github.com", PB_HOSTS_MAX);
+        lstrcpynW(sp.rule[0].ports, L"443", 128);
+        lstrcpynW(sp.rule[0].proto, L"UDP", 8);
+        lstrcpynW(sp.rule[0].action, L"DIRECT", 16);
+        sp.rule[0].cfgStoredId = 7; sp.rule[0].enabled = TRUE; sp.rule[0].localhost = TRUE; sp.ruleCount = 1;
+        sp.trafficLogging = 1; sp.logEveryConnection = 1;
+
+        P.calls = 0; R.adds = 0; g_disabled = 0; g_started = 0;
+        g_trafficArg = -1; g_logAllArg = -1; g_enableArg = -1;
+        CHECK(ApplyServiceProfile(&sp));
+        CHECK(P.calls == 1 && P.type == PB_PROXY_SOCKS5 && P.port == 1080 && strcmp(P.user, "alice") == 0 && P.sd);
+        CHECK(R.adds == 1 && R.cfg == 41 && R.proto == PB_PROTO_UDP && R.act == PB_ACTION_DIRECT && R.localhost);
+        CHECK(strcmp(R.proc, "chrome.exe") == 0 && strcmp(R.ports, "443") == 0 && strstr(R.domains, "github.com") != NULL);
+        CHECK(g_trafficArg == 1 && g_logAllArg == 1 && g_enableArg == 1 && g_started == 1 && g_disabled == 0);
+    }
+    g_started = 0;   /* the later PBOP_START test expects the first start */
+
     begin(PBOP_ADD_PROXY); PbW_U32(&W, 1); PbW_Str(&W, "127.0.0.1"); PbW_U32(&W, 1080); PbW_Str(&W, "alice"); PbW_Str(&W, "pw"); PbW_U32(&W, 1);
     CHECK(run(&ret) && ret == 41 && P.type == 1 && !strcmp(P.ip, "127.0.0.1") && P.port == 1080 && !strcmp(P.user, "alice") && !strcmp(P.pass, "pw") && P.sd);
     begin(PBOP_ADD_PROXY); PbW_U32(&W, 0); PbW_Str(&W, "10.0.0.1"); PbW_U32(&W, 8080); PbW_Str(&W, NULL); PbW_Str(&W, NULL); PbW_U32(&W, 0);

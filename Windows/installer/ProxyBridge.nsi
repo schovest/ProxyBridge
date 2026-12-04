@@ -1,5 +1,5 @@
 !define PRODUCT_NAME "ProxyBridge"
-!define PRODUCT_VERSION "4.4.0"
+!define PRODUCT_VERSION "4.5.0"
 !define PRODUCT_PUBLISHER "InterceptSuite"
 !define PRODUCT_WEB_SITE "https://github.com/schovest/ProxyBridge"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
@@ -8,7 +8,7 @@
 Unicode True
 
 ; Version Information
-VIProductVersion "4.4.0.0"
+VIProductVersion "4.5.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
@@ -121,6 +121,12 @@ Section "MainSection" SEC01
   nsExec::ExecToLog 'sc sdset ProxyBridgeSvc "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
   ; Local group that may drive the service; the signed-in user is added to it.
   nsExec::ExecToLog '"$INSTDIR\ProxyBridgeSvc.exe" --setup-users'
+
+  ; Service mode: ProxyBridgeSvc loads %ProgramData%\ProxyBridge\service.pbprofile at boot.
+  ; That file contains proxy credentials, so only SYSTEM and Administrators may access it.
+  CreateDirectory "$COMMONAPPDATA\ProxyBridge"
+  nsExec::ExecToLog 'icacls "$COMMONAPPDATA\ProxyBridge" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+
   nsExec::ExecToLog 'sc start ProxyBridgeSvc'
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
@@ -169,6 +175,9 @@ Section Uninstall
   Sleep 1500
   nsExec::ExecToLog 'sc delete ProxyBridgeSvc'
   nsExec::ExecToLog 'net localgroup "ProxyBridge Users" /delete'
+  Delete "$COMMONAPPDATA\ProxyBridge\service.pbprofile"
+  Delete "$COMMONAPPDATA\ProxyBridge\service.log"
+  RMDir "$COMMONAPPDATA\ProxyBridge"
   DeleteRegKey HKLM "SOFTWARE\ProxyBridge\AllowedSids"
   DeleteRegKey /ifempty HKLM "SOFTWARE\ProxyBridge"
   nsExec::ExecToLog 'schtasks /Delete /F /TN "ProxyBridge"'

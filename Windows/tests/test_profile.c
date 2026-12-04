@@ -47,6 +47,10 @@ int main(void)
     _snwprintf_s(pdir, MAX_PATH, _TRUNCATE, L"%s\\profiles", dir); CreateDirectoryW(pdir, NULL);
     wchar_t p1[MAX_PATH]; _snwprintf_s(p1, MAX_PATH, _TRUNCATE, L"%s\\old.pbprofile", pdir);
 
+    /* service-mode snapshot path (the service reads it; the GUI/CLI write it) */
+    { wchar_t sp[MAX_PATH]; PB_ServiceProfilePath(sp, MAX_PATH);
+      CHECK(wcsstr(sp, L"ProxyBridge") != NULL && wcsstr(sp, L"service.pbprofile") != NULL); }
+
     /* 1. an old-format profile: one global LocalhostViaProxy, IPs and domains in two keys, a domain typed in TargetHosts,
           and a stray line break inside the domains */
     write_file(p1, "{\"Version\":\"1.0\",\"LocalhostViaProxy\":true,\"ProxyRules\":["

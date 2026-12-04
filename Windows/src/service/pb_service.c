@@ -16,7 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include "pb_proto.h"
+#include "../../gui/profile/profile.h"
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "netapi32.lib")
 #pragma comment(lib, "wtsapi32.lib")
@@ -43,6 +45,12 @@ static HANDLE   g_evt = INVALID_HANDLE_VALUE;
 static PBApi    g_api;
 static CRITICAL_SECTION g_evt_lock;               // serialises event writes from engine threads
 static volatile LONG g_evt_live = 0;              // 1 while an event pipe client is attached
+static volatile LONG g_serviceMode = 0;           // 1 while the boot snapshot is authoritative
+static volatile LONG g_engineLoaded = 0;          // 1 while g_api is loaded
+static CRITICAL_SECTION g_log_lock;               // serialises the service-mode log file
+static BOOL g_log_lock_init = FALSE;
+
+static void ServiceLog(const wchar_t* fmt, ...);
 
 static void SetState(DWORD state, DWORD exitCode)
 {
@@ -72,6 +80,10 @@ static void OnLog(const char *msg)
     BYTE b[8192]; PbW w; PbW_Init(&w, b, sizeof(b));
     PbW_U32(&w, PBEVT_LOG); PbW_Str(&w, msg);
     if (w.ok) SendEvent(b, w.len);
+    // With a GUI attached the activity log lives in the GUI; only record engine output when
+    // no client is there to receive it (service-mode boot / after the GUI disconnects).
+    if (!InterlockedCompareExchange(&g_evt_live, 0, 0))
+        ServiceLog(L"%hs", msg ? msg : "");
 }
 
 static void OnConn(const char *proc, DWORD pid, const char *ip, unsigned short port, const char *info)
@@ -104,6 +116,188 @@ static DWORD WINAPI TestThread(LPVOID arg)
     free(j);
     InterlockedExchange(&g_test_busy, 0);
     return 0;
+}
+
+// ---- service mode: run from the boot snapshot without a GUI -------------------------------
+//
+// The GUI (administrator) copies the active profile to
+//   %ProgramData%\ProxyBridge\service.pbprofile
+// and turns service mode on. At the next service start (boot) the service loads that snapshot,
+// applies it to the engine and keeps the engine running even when no GUI is connected. The
+// installer creates %ProgramData%\ProxyBridge with an ACL that allows only SYSTEM and
+// Administrators, because the profile contains proxy credentials.
+
+static void ServiceLog(const wchar_t* fmt, ...)
+{
+    if (!g_log_lock_init) return;
+    wchar_t path[MAX_PATH];
+    PB_ServiceProfilePath(path, MAX_PATH);
+    wchar_t* slash = wcsrchr(path, L'\\');
+    if (!slash) return;
+    lstrcpynW(slash + 1, L"service.log", (int)(ARRAYSIZE(path) - (slash + 1 - path)));
+
+    SYSTEMTIME st; GetLocalTime(&st);
+    wchar_t line[2048];
+    int n = _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"[%04u-%02u-%02u %02u:%02u:%02u] ",
+                         (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+                         (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
+    if (n <= 0) return;
+    va_list ap; va_start(ap, fmt);
+    _vsnwprintf_s(line + n, ARRAYSIZE(line) - n, _TRUNCATE, fmt, ap);
+    va_end(ap);
+
+    char u8[4096];
+    int len = WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), NULL, NULL);
+    if (len <= 1) return;
+
+    EnterCriticalSection(&g_log_lock);
+    HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        DWORD wr = 0;
+        WriteFile(h, u8, (DWORD)(len - 1), &wr, NULL);
+        WriteFile(h, "\r\n", 2, &wr, NULL);
+        CloseHandle(h);
+    }
+    LeaveCriticalSection(&g_log_lock);
+}
+
+static void W2U(const wchar_t* w, char* out, int cch)
+{
+    if (!out || cch <= 0) return;
+    out[0] = 0;
+    if (w && *w) WideCharToMultiByte(CP_UTF8, 0, w, -1, out, cch, NULL, NULL);
+}
+
+// Maps the saved PBProfile to the engine API. The GUI does the same mapping in ApplyConfigs/
+// ApplyRules; this copy lets the service apply the snapshot at boot without a GUI.
+static BOOL ApplyServiceProfile(const PBProfile* p)
+{
+    UINT32 native[PB_MAX_CFG];
+    ZeroMemory(native, sizeof(native));
+
+    for (int i = 0; i < p->cfgCount; i++)
+    {
+        const PBConfig* c = &p->cfg[i];
+        char host[512], user[512], pass[512];
+        W2U(c->host, host, sizeof(host));
+        W2U(c->user, user, sizeof(user));
+        W2U(c->pass, pass, sizeof(pass));
+        int port = _wtoi(c->port);
+        if (port < 0 || port > 65535) port = 0;
+        PBProxyType type = (_wcsicmp(c->type, L"HTTP") == 0) ? PB_PROXY_HTTP : PB_PROXY_SOCKS5;
+        native[i] = g_api.AddProxyConfig(type, host, (unsigned short)port, user, pass, c->sendDomain != 0);
+        if (!native[i]) ServiceLog(L"service mode: proxy config %d failed", i);
+    }
+
+    for (int i = 0; i < p->ruleCount; i++)
+    {
+        const PBRule* r = &p->rule[i];
+        size_t n = wcslen(r->hosts) + 2;
+        wchar_t* wi = (wchar_t*)malloc(n * sizeof(wchar_t));
+        wchar_t* wd = (wchar_t*)malloc(n * sizeof(wchar_t));
+        if (!wi || !wd) { free(wi); free(wd); return FALSE; }
+        PB_HostsSplit(r->hosts, wi, (int)n, wd, (int)n);
+
+        char proc[PB_APPS_MAX * 3 + 4], ips[PB_HOSTS_MAX * 3 + 4], doms[PB_HOSTS_MAX * 3 + 4], ports[512];
+        W2U(r->proc, proc, sizeof(proc));
+        W2U(wi, ips, sizeof(ips));
+        W2U(wd, doms, sizeof(doms));
+        W2U(r->ports, ports, sizeof(ports));
+        free(wi); free(wd);
+
+        UINT32 cfg = 0;
+        for (int j = 0; j < p->cfgCount; j++)
+            if (p->cfg[j].storedId == r->cfgStoredId) { cfg = native[j]; break; }
+
+        PBRuleProtocol proto = (_wcsicmp(r->proto, L"UDP") == 0) ? PB_PROTO_UDP
+                             : (_wcsicmp(r->proto, L"BOTH") == 0) ? PB_PROTO_BOTH : PB_PROTO_TCP;
+        PBRuleAction act = (_wcsicmp(r->action, L"DIRECT") == 0) ? PB_ACTION_DIRECT
+                         : (_wcsicmp(r->action, L"BLOCK") == 0) ? PB_ACTION_BLOCK : PB_ACTION_PROXY;
+        UINT32 id = g_api.AddRule(proc, ips, ports, doms, proto, act, cfg, r->localhost != 0);
+        if (id && !r->enabled) g_api.DisableRule(id);
+    }
+
+    g_api.SetTrafficLoggingEnabled(p->trafficLogging != 0);
+    g_api.SetLogEveryConnection(p->logEveryConnection != 0);
+    g_api.SetEnabled(TRUE);
+    if (!g_api.Start())
+    {
+        ServiceLog(L"service mode: engine start failed");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+// Stops and unloads any engine, then loads a clean one. The GUI calls this after connecting in
+// service mode, so it can apply its profile without duplicating the snapshot's rules.
+static BOOL EngineReset(void)
+{
+    if (InterlockedCompareExchange(&g_engineLoaded, 0, 0))
+    {
+        if (g_api.Stop) g_api.Stop();
+        if (g_api.SetLogCallback) g_api.SetLogCallback(NULL);
+        if (g_api.SetConnectionCallback) g_api.SetConnectionCallback(NULL);
+        PB_UnloadDirect(&g_api);
+        InterlockedExchange(&g_engineLoaded, 0);
+    }
+    if (!PB_LoadDirect(&g_api))
+    {
+        ServiceLog(L"service mode: PB_LoadDirect failed");
+        return FALSE;
+    }
+    g_api.SetLogCallback(OnLog);
+    g_api.SetConnectionCallback(OnConn);
+    InterlockedExchange(&g_engineLoaded, 1);
+    return TRUE;
+}
+
+// Loads the snapshot, applies it and starts the engine. Used at boot, after a control
+// client's reload request, and when the GUI disconnects so the service always returns to the
+// saved profile.
+static BOOL ServiceModeStartFromSnapshot(void)
+{
+    if (g_stop) return FALSE;
+    wchar_t path[MAX_PATH];
+    PB_ServiceProfilePath(path, MAX_PATH);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+    {
+        ServiceLog(L"service mode: snapshot missing");
+        return FALSE;
+    }
+    PBProfile* p = (PBProfile*)malloc(sizeof(*p));
+    if (!p) return FALSE;
+    if (!PB_ProfileLoadFile(path, p))
+    {
+        ServiceLog(L"service mode: snapshot parse failed");
+        free(p);
+        return FALSE;
+    }
+    if (!EngineReset()) { free(p); return FALSE; }
+    BOOL ok = ApplyServiceProfile(p);
+    free(p);
+    if (!ok)
+    {
+        if (g_api.Stop) g_api.Stop();
+        if (g_api.SetLogCallback) g_api.SetLogCallback(NULL);
+        if (g_api.SetConnectionCallback) g_api.SetConnectionCallback(NULL);
+        PB_UnloadDirect(&g_api);
+        InterlockedExchange(&g_engineLoaded, 0);
+        return FALSE;
+    }
+    InterlockedExchange(&g_serviceMode, 1);
+    ServiceLog(L"service mode: engine started from snapshot");
+    return TRUE;
+}
+
+static void ServiceModeBoot(void)
+{
+    wchar_t path[MAX_PATH];
+    PB_ServiceProfilePath(path, MAX_PATH);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    ServiceLog(L"service mode: boot snapshot found");
+    ServiceModeStartFromSnapshot();
 }
 
 // request dispatch. Returns FALSE if the request was malformed.
@@ -197,6 +391,13 @@ static BOOL Dispatch(const BYTE *req, DWORD reqLen, PbW *resp)
     }
     case PBOP_START: ret = g_api.Start(); break;
     case PBOP_STOP:  ret = g_api.Stop();  break;
+
+    case PBOP_SERVICE_MODE_GET:     ret = InterlockedCompareExchange(&g_serviceMode, 0, 0) ? 1 : 0; break;
+    case PBOP_SERVICE_MODE_ENABLE:  InterlockedExchange(&g_serviceMode, 1); ret = 1; break;
+    case PBOP_SERVICE_MODE_DISABLE: InterlockedExchange(&g_serviceMode, 0); PB_ServiceProfileDelete(); ret = 1; break;
+    case PBOP_SERVICE_MODE_RELOAD:  ret = ServiceModeStartFromSnapshot(); break;
+    case PBOP_ENGINE_RESET:         ret = EngineReset(); break;
+
     default: return FALSE;
     }
     PbW_U32(resp, ret);
@@ -273,10 +474,15 @@ static void ServeClient(void)
 {
     BYTE req[PB_MSG_MAX], rsp[PB_MSG_MAX];
 
-    // fresh engine for every client
-    if (!PB_LoadDirect(&g_api)) return;
-    g_api.SetLogCallback(OnLog);
-    g_api.SetConnectionCallback(OnConn);
+    // Service mode already has an engine running from the boot snapshot; a normal client gets
+    // a fresh engine. (The GUI in service mode sends PBOP_ENGINE_RESET itself.)
+    if (!InterlockedCompareExchange(&g_engineLoaded, 0, 0))
+    {
+        if (!PB_LoadDirect(&g_api)) return;
+        g_api.SetLogCallback(OnLog);
+        g_api.SetConnectionCallback(OnConn);
+        InterlockedExchange(&g_engineLoaded, 1);
+    }
     InterlockedExchange(&g_evt_live, 1);
 
     for (;;)
@@ -289,12 +495,22 @@ static void ServeClient(void)
         if (!WriteFile(g_ctl, rsp, w.len, &wr, NULL)) break;
     }
 
-    // client gone: stop capture and unload the engine (DllMain detach frees rules/configs)
     InterlockedExchange(&g_evt_live, 0);
-    if (g_api.Stop) g_api.Stop();
-    if (g_api.SetLogCallback) g_api.SetLogCallback(NULL);
-    if (g_api.SetConnectionCallback) g_api.SetConnectionCallback(NULL);
-    PB_UnloadDirect(&g_api);
+    if (!g_stop && InterlockedCompareExchange(&g_serviceMode, 0, 0))
+    {
+        // The GUI is gone. Rebuild from the saved snapshot: the service keeps proxying and a
+        // GUI that crashed halfway through its apply cannot leave a half-configured engine.
+        ServiceModeStartFromSnapshot();
+    }
+    else
+    {
+        // client gone: stop capture and unload the engine (DllMain detach frees rules/configs)
+        if (g_api.Stop) g_api.Stop();
+        if (g_api.SetLogCallback) g_api.SetLogCallback(NULL);
+        if (g_api.SetConnectionCallback) g_api.SetConnectionCallback(NULL);
+        PB_UnloadDirect(&g_api);
+        InterlockedExchange(&g_engineLoaded, 0);
+    }
 }
 
 static DWORD WINAPI WorkerMain(LPVOID arg)
@@ -348,14 +564,43 @@ static void WINAPI SvcMain(DWORD argc, LPWSTR *argv)
     g_ssh = RegisterServiceCtrlHandlerW(PB_SERVICE_NAME, SvcCtrl);
     if (!g_ssh) return;
     InitializeCriticalSection(&g_evt_lock);
+    InitializeCriticalSection(&g_log_lock);
+    g_log_lock_init = TRUE;
     SetState(SERVICE_START_PENDING, 0);
 
+    // Service mode: load the boot snapshot before accepting GUI clients. If there is no
+    // snapshot this is a no-op and the service behaves as before (wait for a client).
+    ServiceModeBoot();
+
     g_worker = CreateThread(NULL, 0, WorkerMain, NULL, 0, NULL);
-    if (!g_worker) { SetState(SERVICE_STOPPED, GetLastError()); return; }
+    if (!g_worker)
+    {
+        if (InterlockedCompareExchange(&g_engineLoaded, 0, 0))
+        {
+            if (g_api.Stop) g_api.Stop();
+            PB_UnloadDirect(&g_api);
+        }
+        g_log_lock_init = FALSE;
+        DeleteCriticalSection(&g_log_lock);
+        DeleteCriticalSection(&g_evt_lock);
+        SetState(SERVICE_STOPPED, GetLastError());
+        return;
+    }
     SetState(SERVICE_RUNNING, 0);
 
     WaitForSingleObject(g_worker, INFINITE);
     CloseHandle(g_worker); g_worker = NULL;
+
+    if (InterlockedCompareExchange(&g_engineLoaded, 0, 0))
+    {
+        if (g_api.Stop) g_api.Stop();
+        if (g_api.SetLogCallback) g_api.SetLogCallback(NULL);
+        if (g_api.SetConnectionCallback) g_api.SetConnectionCallback(NULL);
+        PB_UnloadDirect(&g_api);
+        InterlockedExchange(&g_engineLoaded, 0);
+    }
+    g_log_lock_init = FALSE;
+    DeleteCriticalSection(&g_log_lock);
     DeleteCriticalSection(&g_evt_lock);
     SetState(SERVICE_STOPPED, 0);
 }

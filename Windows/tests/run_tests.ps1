@@ -90,7 +90,7 @@ $tests = @(
     @{ n='test_profile';         src=@('tests\test_profile.c', $prof);                      cl=$clUni;   link=$lnProf; ui=$false },
     @{ n='test_json';            src=@('tests\test_json.c');                                cl=$clPlain; link='';      ui=$false },
     @{ n='test_proto';           src=@('tests\test_proto.c');                               cl=$clPlain; link='';      ui=$false },
-    @{ n='test_service';         src=@('tests\test_service.c');                             cl="$clPlain /DUNICODE /D_UNICODE"; link='user32.lib advapi32.lib'; ui=$false },
+    @{ n='test_service';         src=@('tests\test_service.c', $prof);                        cl="$clPlain /DUNICODE /D_UNICODE"; link='user32.lib advapi32.lib'; ui=$false },
     @{ n='test_engine';          src=@('tests\test_engine.c') + $core;                      cl=$clCore;  link=$lnCore; ui=$false },
     @{ n='test_rules_match';     src=@('tests\test_rules_match.c') + $core;                 cl=$clCore;  link=$lnCore; ui=$false },
     @{ n='test_conntrack';       src=@('tests\test_conntrack.c') + $core;                   cl=$clCore;  link=$lnCore; ui=$false },
@@ -178,6 +178,12 @@ if ($runStatic) {
     Check ($ic -match '/inheritance:r') 'install folder: inheritance removed'
     Check ($ic -match '\*S-1-5-18:\(OI\)\(CI\)F' -and $ic -match '\*S-1-5-32-544:\(OI\)\(CI\)F') 'install folder: SYSTEM and Administrators full control'
     Check ($ic -match '\*S-1-5-32-545:\(OI\)\(CI\)RX' -and $ic -notmatch '\*S-1-5-32-545:[^ ]*(M|F|W)\b') 'install folder: Users read/execute only'
+    Check ($nsi -match 'CreateDirectory "\$COMMONAPPDATA\\ProxyBridge"') 'installer creates the service-mode ProgramData folder'
+    $pda = [regex]::Match($nsi, 'icacls "\$COMMONAPPDATA\\ProxyBridge"[^\r\n]*').Value
+    Check ($pda -match '\*S-1-5-18:\(OI\)\(CI\)F' -and $pda -match '\*S-1-5-32-544:\(OI\)\(CI\)F') 'service-mode folder: SYSTEM and Administrators full control'
+    Check ($pda -notmatch '\*S-1-5-32-545') 'service-mode folder: Users have no access'
+    Check ($nsi -match 'Delete "\$COMMONAPPDATA\\ProxyBridge\\service\.pbprofile"') 'uninstaller removes the service-mode profile'
+    Check ((Read-Text 'compile.ps1') -match 'gui\\profile\\profile\.c') 'service build includes the profile parser'
     Check ($nsi -match '--setup-users') 'installer creates the ProxyBridge Users group (--setup-users)'
     Check ($nsi -match 'MUI_FINISHPAGE_RUN_FUNCTION\s+LaunchAppAsUser' -and $nsi -match 'explorer\.exe') 'finish page launches the app through Explorer (UAC prompt for the admin app)'
     Check ($nsi -notmatch 'MUI_FINISHPAGE_RUN\s+"') 'finish page does not start the exe directly from the elevated installer'

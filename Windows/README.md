@@ -15,6 +15,7 @@ Universal proxy client for Windows applications - route any application through 
       - [Proxy Settings](#proxy-settings)
       - [Multiple Proxy Configurations](#multiple-proxy-configurations)
       - [Start with Windows (Task Scheduler)](#start-with-windows-task-scheduler)
+      - [Service Mode (boot-time, no GUI login)](#service-mode-boot-time-no-gui-login)
       - [Process Rules](#process-rules)
       - [Exporting and Importing Rules](#exporting-and-importing-rules)
       - [Activity Monitoring](#activity-monitoring)
@@ -120,6 +121,55 @@ if it is missing or points at an old install location. An old `HKCU\...\Run` ent
 to a task and removed; if it used the old `--minimized` argument, **Start Minimized at Boot**
 is turned on so the upgrade keeps starting in the tray. On a multi-user computer the task name
 is shared, so the user who enabled it last owns the task.
+
+If **Service Mode** is on, the logon task and **Start Minimized at Boot** are not used: the
+engine starts in the service at boot, before any user signs in. See the next section.
+
+#### Service Mode (boot-time, no GUI login)
+
+**Settings → Service Mode (start at boot)** (`服务模式（开机启动）`) moves the proxy engine
+out of the logon session: `ProxyBridgeSvc` loads a saved snapshot of the active profile when
+Windows starts and keeps proxying before any user signs in, and after the GUI is closed.
+
+- When you turn it on, the GUI copies the active profile to
+  `%ProgramData%\ProxyBridge\service.pbprofile` and tells the service to own the engine. The
+  file contains proxy credentials; the installer creates the folder with an ACL that allows
+  only `SYSTEM` and `Administrators`, and the GUI is elevated.
+- The service reads the snapshot at boot, applies the proxy servers, rules and logging flags,
+  and starts the WinDivert engine as `LocalSystem`. No GUI window or notification-area icon is
+  required.
+- Opening the GUI while service mode is active connects to the service, applies the GUI's
+  active profile to the engine, and updates the snapshot. Closing the GUI leaves the engine
+  running; the service rebuilds it from the snapshot so a partially applied change cannot be
+  left behind.
+- Service mode is machine-wide. **Run at Startup** and **Start Minimized at Boot** are grayed
+  out while it is on, and the `ProxyBridge` logon task is removed: the service, not the GUI,
+  starts the proxy. Turning service mode off restores those options; the engine stops when the
+  GUI closes, and **Run at Startup** can be enabled again.
+- Service-mode diagnostics are appended to `%ProgramData%\ProxyBridge\service.log` (no GUI
+  client attached); the GUI's Activity Log shows live events when it is connected.
+- Requires the installed `ProxyBridgeSvc` service. The GUI and CLI are elevated, but the
+  service runs as `LocalSystem`.
+
+To install or update the service-mode profile from a script (for example a server or a
+scheduled task), use the CLI. The service itself is installed by `ProxyBridge-Setup`:
+
+```powershell
+# Save the profile the service should use at boot and restart the service
+ProxyBridge_CLI.exe --service-install C:\Users\user\service.pbprofile
+
+ProxyBridge_CLI.exe --service-start
+ProxyBridge_CLI.exe --service-status
+ProxyBridge_CLI.exe --service-stop
+ProxyBridge_CLI.exe --service-uninstall
+```
+
+`--service-install` copies the profile to `%ProgramData%\ProxyBridge\service.pbprofile`,
+removes the GUI logon task and restarts `ProxyBridgeSvc` so it loads the profile immediately.
+`--service-stop` only stops the service for now; the profile is kept and is loaded again at
+the next boot/start. `--service-uninstall` removes the service-mode profile and restarts the
+service idle. These commands require Administrator; they do not create or delete the Windows
+service.
 
 #### Process Rules
 
@@ -315,6 +365,15 @@ ProxyBridge_CLI.exe --profile myconfig.pbprofile --verbose 2
 # Run with full log and connection output
 ProxyBridge_CLI.exe --profile myconfig.pbprofile --verbose 3
 
+# Install/update the profile ProxyBridgeSvc loads at boot (Administrator; restarts the service)
+ProxyBridge_CLI.exe --service-install C:\Users\user\service.pbprofile
+
+# Control/inspect the service
+ProxyBridge_CLI.exe --service-start
+ProxyBridge_CLI.exe --service-status
+ProxyBridge_CLI.exe --service-stop
+ProxyBridge_CLI.exe --service-uninstall
+
 # Check for updates (does not require Administrator)
 ProxyBridge_CLI.exe --update
 
@@ -333,7 +392,7 @@ ProxyBridge_CLI.exe --help
  | |_) | '__/ _ \ \/ / | | | |  _ \| '__| |/ _` |/ _` |/ _ \
  |  __/| | | (_) >  <| |_| | | |_) | |  | | (_| | (_| |  __/
  |_|   |_|  \___/_/\_\__, | |____/|_|  |_|\__,_|\__, |\___|
-                     |___/                       |___/  V4.0.0
+                     |___/                       |___/  V4.5.0
 
   Universal proxy client for Windows applications
 
@@ -353,11 +412,20 @@ Options:
 Commands:
   --update             Check for updates and download latest installer from GitHub
                        (does not require Administrator)
+
+  --service-install <profile>  Install/update the service-mode profile and restart
+                       ProxyBridgeSvc (the service is installed by Setup)
+  --service-start      Start ProxyBridgeSvc
+  --service-stop       Stop ProxyBridgeSvc (the service-mode profile is kept)
+  --service-status     Show the service state and service-mode profile
+  --service-uninstall  Remove the service-mode profile and restart ProxyBridgeSvc idle
 ```
 
 **Notes:**
 - `--profile` requires Administrator (WinDivert kernel driver)
+- `--service-*` commands require Administrator; `--service-status` only reads
 - `--update` and `--version` do not require Administrator
+- `--service-install` restarts `ProxyBridgeSvc`; close an open GUI first
 - Press `Ctrl+C` to stop ProxyBridge cleanly
 - The CLI and `ProxyBridgeCore.dll` must be in the same directory
 

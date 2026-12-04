@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#include <winsvc.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@
 #pragma comment(lib, "advapi32.lib")
 
 
-#define VERSION "4.4.0"
+#define VERSION "4.5.0"
 #define MAX_PROXY_CONFIGS 32
 #define MAX_RULES         256
 
@@ -217,10 +218,18 @@ static void show_help(const char* prog)
     printf("  --version            Show version information\n");
     printf("  -?, -h, --help       Show this help\n\n");
     printf("Commands:\n");
-    printf("  --update             Check for updates and open releases page\n\n");
+    printf("  --update             Check for updates and open releases page\n");
+    printf("  --service-install <profile>  Install/update the service-mode profile and restart\n");
+    printf("                       ProxyBridgeSvc (the service is installed by Setup)\n");
+    printf("  --service-start      Start ProxyBridgeSvc\n");
+    printf("  --service-stop       Stop ProxyBridgeSvc (the service-mode profile is kept)\n");
+    printf("  --service-status     Show the service state and service-mode profile\n");
+    printf("  --service-uninstall  Remove the service-mode profile and restart ProxyBridgeSvc idle\n\n");
     printf("Examples:\n");
     printf("  ProxyBridge_CLI.exe --profile C:\\Users\\user\\myconfig.pbprofile\n");
     printf("  ProxyBridge_CLI.exe --profile myconfig.pbprofile --verbose 2\n");
+    printf("  ProxyBridge_CLI.exe --service-install C:\\Users\\user\\service.pbprofile\n");
+    printf("  ProxyBridge_CLI.exe --service-status\n");
     printf("  ProxyBridge_CLI.exe --update\n\n");
 }
 
@@ -238,6 +247,270 @@ static bool is_admin(void)
         CloseHandle(token);
     }
     return elevated != FALSE;
+}
+
+
+// ── Windows service mode ─────────────────────────────────────────────────────
+// The GUI's Settings > Service Mode copies the active profile to
+// %ProgramData%\ProxyBridge\service.pbprofile and lets ProxyBridgeSvc load it at boot.
+// The CLI installs/updates that snapshot and controls the service. The Windows service
+// itself is installed by ProxyBridge-Setup; these commands never create/delete it.
+#define PB_SVC_NAME L"ProxyBridgeSvc"
+#define PB_SVC_PIPE L"\\\\.\\pipe\\ProxyBridgeCtl"
+
+static void service_profile_path(wchar_t* out, int cch)
+{
+    wchar_t pd[MAX_PATH] = L"";
+    if (!GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH)) pd[0] = 0;
+    _snwprintf_s(out, cch, _TRUNCATE, L"%s\\ProxyBridge\\service.pbprofile", pd);
+}
+
+// Service mode replaces the GUI logon task; remove it so a GUI is not started at logon.
+static void remove_logon_task(void)
+{
+    wchar_t sys[MAX_PATH], exe[MAX_PATH + 32], cmd[MAX_PATH * 2];
+    if (!GetSystemDirectoryW(sys, MAX_PATH)) return;
+    _snwprintf_s(exe, ARRAYSIZE(exe), _TRUNCATE, L"%s\\schtasks.exe", sys);
+    _snwprintf_s(cmd, ARRAYSIZE(cmd), _TRUNCATE, L"\"%s\" /Delete /F /TN \"ProxyBridge\"", exe);
+    STARTUPINFOW si; ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi; ZeroMemory(&pi, sizeof(pi));
+    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    {
+        WaitForSingleObject(pi.hProcess, 10000);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+}
+
+// WaitNamedPipe does not connect; it just reports whether a client currently owns the control
+// pipe. A restart while the GUI is connected would disconnect it mid-session, so the commands
+// that rewrite the service-mode profile ask the user to close the GUI first.
+static BOOL service_gui_busy(void)
+{
+    if (WaitNamedPipeW(PB_SVC_PIPE, 0)) return FALSE;
+    return GetLastError() == ERROR_PIPE_BUSY;
+}
+
+static SC_HANDLE svc_open(DWORD access)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!scm) return NULL;
+    SC_HANDLE svc = OpenServiceW(scm, PB_SVC_NAME, access);
+    CloseServiceHandle(scm);
+    return svc;
+}
+
+static BOOL svc_installed(void)
+{
+    SC_HANDLE svc = svc_open(SERVICE_QUERY_STATUS);
+    if (!svc) return FALSE;
+    CloseServiceHandle(svc);
+    return TRUE;
+}
+
+static BOOL svc_query(DWORD* state)
+{
+    SC_HANDLE svc = svc_open(SERVICE_QUERY_STATUS);
+    if (!svc) return FALSE;
+    SERVICE_STATUS_PROCESS ssp; DWORD need = 0;
+    BOOL ok = QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp, sizeof(ssp), &need);
+    if (ok && state) *state = ssp.dwCurrentState;
+    CloseServiceHandle(svc);
+    return ok;
+}
+
+static BOOL svc_wait(DWORD want, DWORD timeout_ms)
+{
+    for (DWORD waited = 0; ; waited += 250)
+    {
+        DWORD state = 0;
+        if (svc_query(&state) && state == want) return TRUE;
+        if (waited >= timeout_ms) return FALSE;
+        Sleep(250);
+    }
+}
+
+static BOOL svc_start(void)
+{
+    SC_HANDLE svc = svc_open(SERVICE_START | SERVICE_QUERY_STATUS);
+    if (!svc) return FALSE;
+    BOOL ok = StartServiceW(svc, 0, NULL) != 0;
+    if (!ok && GetLastError() == ERROR_SERVICE_ALREADY_RUNNING) ok = TRUE;
+    CloseServiceHandle(svc);
+    return ok && svc_wait(SERVICE_RUNNING, 15000);
+}
+
+static BOOL svc_stop(void)
+{
+    SC_HANDLE svc = svc_open(SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (!svc) return FALSE;
+    SERVICE_STATUS ss; ZeroMemory(&ss, sizeof(ss));
+    BOOL ok = ControlService(svc, SERVICE_CONTROL_STOP, &ss) != 0;
+    if (!ok && GetLastError() == ERROR_SERVICE_NOT_ACTIVE) ok = TRUE;
+    CloseServiceHandle(svc);
+    return ok && svc_wait(SERVICE_STOPPED, 15000);
+}
+
+static int service_need_admin(void)
+{
+    if (is_admin()) return 0;
+    fprintf(stderr, "ERROR: Administrator privileges required for service commands.\n");
+    fprintf(stderr, "Right-click the executable and select 'Run as administrator'.\n\n");
+    return 1;
+}
+
+static int service_install(const char* profile)
+{
+    if (service_need_admin()) return 1;
+    if (!profile || !profile[0])
+    {
+        fprintf(stderr, "ERROR: --service-install requires a .pbprofile path.\n\n");
+        return 1;
+    }
+    wchar_t dst[MAX_PATH], dir[MAX_PATH], src[MAX_PATH];
+    service_profile_path(dst, MAX_PATH);
+    lstrcpynW(dir, dst, MAX_PATH);
+    wchar_t* slash = wcsrchr(dir, L'\\');
+    if (slash) *slash = 0;
+    if (GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES)
+    {
+        fprintf(stderr, "ERROR: %ls does not exist. Run the ProxyBridge installer first.\n\n", dir);
+        return 1;
+    }
+    if (!svc_installed())
+    {
+        fprintf(stderr, "ERROR: ProxyBridgeSvc is not installed. Run ProxyBridge-Setup first.\n\n");
+        return 1;
+    }
+    if (service_gui_busy())
+    {
+        fprintf(stderr, "ERROR: the ProxyBridge GUI is connected to the service. Close it and try again.\n\n");
+        return 1;
+    }
+    src[0] = 0;
+    if (MultiByteToWideChar(CP_ACP, 0, profile, -1, src, MAX_PATH) <= 0)
+    {
+        fprintf(stderr, "ERROR: could not convert the profile path.\n\n");
+        return 1;
+    }
+    if (GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES)
+    {
+        fprintf(stderr, "ERROR: profile not found: %s\n\n", profile);
+        return 1;
+    }
+    if (!CopyFileW(src, dst, FALSE))
+    {
+        fprintf(stderr, "ERROR: could not write %ls (error %lu).\n\n", dst, GetLastError());
+        return 1;
+    }
+    printf("Service-mode profile: %ls\n", dst);
+    printf("Restarting ProxyBridgeSvc (close an open ProxyBridge GUI first)...\n");
+    if (!svc_stop() || !svc_start())
+    {
+        fprintf(stderr, "ERROR: could not restart ProxyBridgeSvc (error %lu).\n", GetLastError());
+        fprintf(stderr, "The profile is saved; start the service manually to apply it.\n\n");
+        return 1;
+    }
+    remove_logon_task();
+    printf("Service mode installed. ProxyBridge will apply this profile at boot without a GUI login.\n\n");
+    return 0;
+}
+
+static int service_start_cmd(void)
+{
+    if (service_need_admin()) return 1;
+    if (!svc_installed())
+    {
+        fprintf(stderr, "ERROR: ProxyBridgeSvc is not installed. Run ProxyBridge-Setup first.\n\n");
+        return 1;
+    }
+    if (!svc_start())
+    {
+        fprintf(stderr, "ERROR: could not start ProxyBridgeSvc (error %lu).\n\n", GetLastError());
+        return 1;
+    }
+    printf("ProxyBridgeSvc is running.\n\n");
+    return 0;
+}
+
+static int service_stop_cmd(void)
+{
+    if (service_need_admin()) return 1;
+    if (!svc_installed())
+    {
+        fprintf(stderr, "ERROR: ProxyBridgeSvc is not installed. Run ProxyBridge-Setup first.\n\n");
+        return 1;
+    }
+    if (!svc_stop())
+    {
+        fprintf(stderr, "ERROR: could not stop ProxyBridgeSvc (error %lu).\n\n", GetLastError());
+        return 1;
+    }
+    printf("ProxyBridgeSvc is stopped. The service-mode profile is kept and is loaded at the next start.\n\n");
+    return 0;
+}
+
+static int service_status_cmd(void)
+{
+    if (!svc_installed())
+    {
+        printf("ProxyBridgeSvc: not installed.\n\n");
+        return 1;
+    }
+    DWORD state = 0;
+    if (!svc_query(&state))
+    {
+        fprintf(stderr, "ERROR: could not query ProxyBridgeSvc (error %lu).\n\n", GetLastError());
+        return 1;
+    }
+    const char* st = state == SERVICE_RUNNING ? "running"
+                   : state == SERVICE_STOPPED ? "stopped"
+                   : state == SERVICE_START_PENDING ? "starting"
+                   : state == SERVICE_STOP_PENDING ? "stopping" : "other";
+    wchar_t dst[MAX_PATH]; service_profile_path(dst, MAX_PATH);
+    BOOL has_profile = GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES;
+    printf("ProxyBridgeSvc: %s\n", st);
+    printf("Service-mode profile: %s\n", has_profile ? "present" : "absent");
+    if (has_profile) printf("  %ls\n", dst);
+    if (state == SERVICE_RUNNING && has_profile)
+        printf("Service mode: configured (ProxyBridgeSvc loads it at startup; see service.log)\n");
+    else if (state == SERVICE_RUNNING)
+        printf("Service mode: off (no profile; the service waits for the GUI)\n");
+    printf("\n");
+    return 0;
+}
+
+static int service_uninstall_cmd(void)
+{
+    if (service_need_admin()) return 1;
+    if (!svc_installed())
+    {
+        fprintf(stderr, "ERROR: ProxyBridgeSvc is not installed. Run ProxyBridge-Setup first.\n\n");
+        return 1;
+    }
+    if (service_gui_busy())
+    {
+        fprintf(stderr, "ERROR: the ProxyBridge GUI is connected to the service. Close it and try again.\n\n");
+        return 1;
+    }
+    wchar_t dst[MAX_PATH]; service_profile_path(dst, MAX_PATH);
+    if (!svc_stop())
+    {
+        fprintf(stderr, "ERROR: could not stop ProxyBridgeSvc (error %lu).\n\n", GetLastError());
+        return 1;
+    }
+    if (GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES && !DeleteFileW(dst))
+    {
+        fprintf(stderr, "ERROR: could not delete %ls (error %lu).\n\n", dst, GetLastError());
+        return 1;
+    }
+    if (!svc_start())
+    {
+        fprintf(stderr, "ERROR: could not restart ProxyBridgeSvc (error %lu).\n\n", GetLastError());
+        return 1;
+    }
+    printf("Service-mode profile removed. ProxyBridgeSvc is running idle and waits for the GUI.\n\n");
+    return 0;
 }
 
 // Minimal JSON helpers
@@ -952,6 +1225,8 @@ int main(int argc, char* argv[])
 {
     bool do_upd       = false;
     char profile_path[MAX_PATH] = {0};
+    int  svc_cmd      = 0;   // 1 install, 2 start, 3 stop, 4 status, 5 uninstall
+    char svc_profile[MAX_PATH] = {0};
 
     // No args: show full help
     if (argc < 2)
@@ -980,6 +1255,20 @@ int main(int argc, char* argv[])
         {
             do_upd = true;
         }
+        else if (strcmp(argv[i], "--service-install") == 0)
+        {
+            if (i + 1 >= argc)
+            {
+                fprintf(stderr, "ERROR: --service-install requires a .pbprofile path.\n");
+                return 1;
+            }
+            strncpy_s(svc_profile, MAX_PATH, argv[++i], _TRUNCATE);
+            svc_cmd = 1;
+        }
+        else if (strcmp(argv[i], "--service-start") == 0)     svc_cmd = 2;
+        else if (strcmp(argv[i], "--service-stop") == 0)      svc_cmd = 3;
+        else if (strcmp(argv[i], "--service-status") == 0)    svc_cmd = 4;
+        else if (strcmp(argv[i], "--service-uninstall") == 0) svc_cmd = 5;
         else if (strcmp(argv[i], "--profile") == 0)
         {
             if (i + 1 >= argc)
@@ -1012,6 +1301,12 @@ int main(int argc, char* argv[])
     }
 
     show_banner();
+
+    if (svc_cmd == 1) return service_install(svc_profile);
+    if (svc_cmd == 2) return service_start_cmd();
+    if (svc_cmd == 3) return service_stop_cmd();
+    if (svc_cmd == 4) return service_status_cmd();
+    if (svc_cmd == 5) return service_uninstall_cmd();
 
     if (do_upd)
     {

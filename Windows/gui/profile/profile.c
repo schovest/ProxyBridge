@@ -209,11 +209,11 @@ static BOOL write_file_atomic(const wchar_t* path, const char* data, size_t len)
 
 // settings.json - all fields loaded/saved together so each public accessor only touches
 // the one it cares about while preserving the rest.
-typedef struct { int checkUpd, startWin, startMin; char lastCheck[64]; char activeName[256]; } Settings;
+typedef struct { int checkUpd, startWin, startMin, serviceMode; char lastCheck[64]; char activeName[256]; } Settings;
 
 static void settings_load(Settings* s)
 {
-    s->checkUpd = 1; s->startWin = 0; s->startMin = 0;
+    s->checkUpd = 1; s->startWin = 0; s->startMin = 0; s->serviceMode = 0;
     strcpy_s(s->lastCheck,  sizeof(s->lastCheck),  "0001-01-01T00:00:00");
     strcpy_s(s->activeName, sizeof(s->activeName), "Default");
     wchar_t sp[MAX_PATH]; settings_path(sp, MAX_PATH);
@@ -225,6 +225,7 @@ static void settings_load(Settings* s)
         s->checkUpd = json_bool(root, "CheckForUpdatesOnStartup", 1);
         s->startWin = json_bool(root, "StartWithWindows", 0);
         s->startMin = json_bool(root, "StartMinimized", 0);
+        s->serviceMode = json_bool(root, "ServiceMode", 0);
         const char* lc = json_str(root, "LastUpdateCheck", NULL);
         if (lc) strncpy_s(s->lastCheck, sizeof(s->lastCheck), lc, _TRUNCATE);
         const char* an = json_str(root, "ActiveProfileName", NULL);
@@ -244,6 +245,7 @@ static void settings_save(const Settings* s)
     sb_put(&b, "  \"LastUpdateCheck\": "); sb_json_str(&b, s->lastCheck); sb_put(&b, ",\n");
     sb_put(&b, "  \"StartWithWindows\": "); sb_put(&b, s->startWin ? "true" : "false"); sb_put(&b, ",\n");
     sb_put(&b, "  \"StartMinimized\": "); sb_put(&b, s->startMin ? "true" : "false"); sb_put(&b, ",\n");
+    sb_put(&b, "  \"ServiceMode\": "); sb_put(&b, s->serviceMode ? "true" : "false"); sb_put(&b, ",\n");
     sb_put(&b, "  \"ActiveProfileName\": "); sb_json_str(&b, s->activeName); sb_put(&b, "\n}\n");
     write_file_atomic(sp, b.buf, b.len);
     sb_free(&b);
@@ -301,6 +303,19 @@ void PB_SetStartMinimized(BOOL enable)
     settings_save(&s);
 }
 
+BOOL PB_GetServiceMode(void)
+{
+    Settings s; settings_load(&s);
+    return s.serviceMode ? TRUE : FALSE;
+}
+
+void PB_SetServiceMode(BOOL enable)
+{
+    Settings s; settings_load(&s);
+    s.serviceMode = enable ? 1 : 0;
+    settings_save(&s);
+}
+
 // *.pbprofile
 void PB_ProfileDefaults(PBProfile* p, const wchar_t* name)
 {
@@ -339,12 +354,12 @@ UINT32 PB_AllocConfigId(PBProfile* p)
     return p->nextCfgId++;
 }
 
-void PB_ProfileLoad(const wchar_t* name, PBProfile* p)
+static BOOL profile_load_path(const wchar_t* path, const wchar_t* name, PBProfile* p)
 {
     PB_ProfileDefaults(p, name);
-    wchar_t pp[MAX_PATH]; profile_path(name, pp, MAX_PATH);
-    DWORD len = 0; char* txt = read_file(pp, &len);
-    if (!txt) return;
+    DWORD len = 0; char* txt = read_file(path, &len);
+    if (!txt) return FALSE;
+    BOOL ok = FALSE;
     JVal* root = json_parse(txt, len);
     if (root && root->type == J_OBJ)
     {
@@ -421,9 +436,23 @@ void PB_ProfileLoad(const wchar_t* name, PBProfile* p)
                 u2w(json_str(f, "Protocol", "All"), fi->proto, 8);
                 u2w(json_str(f, "Action", "All"), fi->action, 16);
             }
+        ok = TRUE;
     }
     if (root) json_free(root);
     free(txt);
+    return ok;
+}
+
+void PB_ProfileLoad(const wchar_t* name, PBProfile* p)
+{
+    wchar_t pp[MAX_PATH]; profile_path(name, pp, MAX_PATH);
+    profile_load_path(pp, name, p);
+}
+
+BOOL PB_ProfileLoadFile(const wchar_t* path, PBProfile* p)
+{
+    if (!path || !*path) return FALSE;
+    return profile_load_path(path, L"Service", p);
 }
 
 static void put_kv_str(StrBuf* b, const char* indent, const char* key, const wchar_t* wval, const char* trail)
@@ -569,6 +598,37 @@ BOOL PB_ProfileExport(const wchar_t* name, const wchar_t* destPath)
 {
     wchar_t pp[MAX_PATH]; profile_path(name, pp, MAX_PATH);
     return CopyFileW(pp, destPath, FALSE);
+}
+
+// Service mode snapshot. %ProgramData%\ProxyBridge is created and locked down by the installer
+// (SYSTEM + Administrators only), so the proxy passwords in the snapshot stay unreadable to
+// normal users. The GUI (elevated) writes it; ProxyBridgeSvc (SYSTEM) reads it at boot.
+void PB_ServiceProfilePath(wchar_t* out, int cch)
+{
+    wchar_t pd[MAX_PATH] = L"";
+    if (!GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH)) pd[0] = 0;
+    _snwprintf_s(out, cch, _TRUNCATE, L"%s\\ProxyBridge\\service.pbprofile", pd);
+}
+
+BOOL PB_ServiceProfileExists(void)
+{
+    wchar_t pp[MAX_PATH]; PB_ServiceProfilePath(pp, MAX_PATH);
+    return GetFileAttributesW(pp) != INVALID_FILE_ATTRIBUTES;
+}
+
+BOOL PB_ServiceProfileDelete(void)
+{
+    wchar_t pp[MAX_PATH]; PB_ServiceProfilePath(pp, MAX_PATH);
+    if (GetFileAttributesW(pp) == INVALID_FILE_ATTRIBUTES) return TRUE;
+    return DeleteFileW(pp) != 0;
+}
+
+BOOL PB_ProfileSaveCopy(const wchar_t* name, const wchar_t* destPath)
+{
+    if (!destPath || !*destPath) return FALSE;
+    wchar_t src[MAX_PATH]; profile_path(name, src, MAX_PATH);
+    if (GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    return CopyFileW(src, destPath, FALSE) != 0;
 }
 
 BOOL PB_ProfileImport(const wchar_t* srcPath, wchar_t* assignedName, int cch)

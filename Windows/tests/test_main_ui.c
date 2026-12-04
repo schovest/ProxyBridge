@@ -123,6 +123,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
     CHECK(!MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == FALSE && PB_GetStartMinimized() == FALSE);
 
+    /* 6b. Service mode: present, off by default, and unavailable in the stand-alone test
+       (g_usingService is false), while the logon-task options stay enabled. */
+    CHECK(MenuExists(g_hMain, IDM_SET_SERVICEMODE));
+    CHECK(!MenuChecked(g_hMain, IDM_SET_SERVICEMODE));
+    CHECK((GetMenuState(GetMenu(g_hMain), IDM_SET_SERVICEMODE, MF_BYCOMMAND) & MF_GRAYED) != 0);
+    CHECK((GetMenuState(GetMenu(g_hMain), IDM_SET_STARTUP, MF_BYCOMMAND) & MF_GRAYED) == 0);
+
     /* 7. Live Connections tab */
     g_api.GetFlows = StubGetFlows;
     { TCITEMW ti; wchar_t tx[64]; ti.mask = TCIF_TEXT; ti.pszText = tx; ti.cchTextMax = 64;

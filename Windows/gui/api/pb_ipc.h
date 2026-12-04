@@ -174,6 +174,13 @@ static void IpcSetConnectionCallback(PBConnectionCallback cb) { g_ipcConnCb = cb
 static BOOL IpcStart(void) { PBIPC_BEGIN(PBOP_START); PBIPC_END(); }
 static BOOL IpcStop(void)  { PBIPC_BEGIN(PBOP_STOP);  PBIPC_END(); }
 
+// Service mode (boot snapshot). These are control requests, not part of the PBApi table.
+static UINT32 IpcServiceModeGet(void)     { PBIPC_BEGIN(PBOP_SERVICE_MODE_GET);     PBIPC_END(); }
+static BOOL   IpcServiceModeEnable(void)  { PBIPC_BEGIN(PBOP_SERVICE_MODE_ENABLE);  PBIPC_END(); }
+static BOOL   IpcServiceModeDisable(void) { PBIPC_BEGIN(PBOP_SERVICE_MODE_DISABLE); PBIPC_END(); }
+static BOOL   IpcServiceModeReload(void)  { PBIPC_BEGIN(PBOP_SERVICE_MODE_RELOAD);  PBIPC_END(); }
+static BOOL   IpcEngineReset(void)        { PBIPC_BEGIN(PBOP_ENGINE_RESET);         PBIPC_END(); }
+
 // Asks the SCM to start the service (the installer grants interactive users this right).
 static void PbIpcTryStartService(void)
 {

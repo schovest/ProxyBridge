@@ -133,6 +133,8 @@ static BOOL      g_trafficLog = TRUE, g_closeToTray = TRUE;
 static BOOL      g_proxyEnabled = TRUE;   // main switch; not saved: ProxyBridge always starts enabled
 static BOOL      g_startup = FALSE;   // "Run at Startup" (Task Scheduler logon task really exists)
 static BOOL      g_startMin = FALSE;  // "Start Minimized at Boot" (task starts us in the tray)
+static BOOL      g_serviceMode = FALSE; // engine runs in ProxyBridgeSvc from the boot snapshot
+static BOOL      g_usingService = FALSE; // connected to ProxyBridgeSvc (not direct/portable)
 static BOOL      g_logEvery = FALSE;   // log every new connection (no de-duplication); saved per profile
 static BOOL      g_autoClear = TRUE;  // auto-clear logs past a line threshold to save memory
 #define AUTO_CLEAR_LINES 500
@@ -233,7 +235,22 @@ static void PBConnCb(const char* proc, DWORD pid, const char* ip, unsigned short
 }
 
 // profile apply / persist
-static void SaveActive(void) { PB_ProfileSave(g_activeProfile, &g_profile); }
+static BOOL ServiceModeSaveSnapshot(void)
+{
+    wchar_t path[MAX_PATH];
+    PB_ServiceProfilePath(path, MAX_PATH);
+    return PB_ProfileSaveCopy(g_activeProfile, path);
+}
+static void SaveActive(void)
+{
+    PB_ProfileSave(g_activeProfile, &g_profile);
+    if (g_serviceMode && !ServiceModeSaveSnapshot())
+    {
+        wchar_t line[512];
+        _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"%s\r\n", T(S_ERR_SERVICEMODE));
+        LogStoreAdd(&g_actStore, line);
+    }
+}
 
 static UINT32 ResolveNativeCfg(UINT32 storedId)
 {
@@ -334,6 +351,7 @@ static void SwitchToProfile(const wchar_t* name)
     g_api.SetLogEveryConnection(g_logEvery);
     ApplyConfigs();
     ApplyRules();
+    if (g_serviceMode) SaveActive();   // keep the service-mode snapshot on the new profile
     SyncMenuChecks(g_hMain);
     RebuildProfileMenu(g_hMain);
     UpdateTitle();
@@ -390,6 +408,7 @@ static void BuildMainMenu(HWND hwnd)
     AppendMenuW(settings, MF_STRING, IDM_SET_CLOSETOTRAY, T(S_M_TRAY));
     AppendMenuW(settings, MF_STRING, IDM_SET_STARTUP,     T(S_M_STARTUP));
     AppendMenuW(settings, MF_STRING, IDM_SET_STARTMIN,    T(S_M_STARTMIN));
+    AppendMenuW(settings, MF_STRING, IDM_SET_SERVICEMODE, T(S_M_SERVICEMODE));
     AppendMenuW(settings, MF_STRING, IDM_SET_AUTOCLEAR,   T(S_M_AUTOCLEAR));
     AppendMenuW(settings, MF_STRING, IDM_SET_LOGALL,      T(S_M_LOGALL));
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
@@ -593,6 +612,11 @@ static void SyncMenuChecks(HWND hwnd)
     CheckMenuItem(m, IDM_SET_CLOSETOTRAY, MF_BYCOMMAND | (g_closeToTray? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_STARTUP,     MF_BYCOMMAND | (g_startup    ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_STARTMIN,    MF_BYCOMMAND | (g_startMin   ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_SET_SERVICEMODE, MF_BYCOMMAND | (g_serviceMode ? MF_CHECKED : MF_UNCHECKED));
+    // Service mode owns the engine at boot, so the GUI logon task options do not apply while it is on.
+    EnableMenuItem(m, IDM_SET_SERVICEMODE, MF_BYCOMMAND | (g_usingService ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, IDM_SET_STARTUP,     MF_BYCOMMAND | (g_serviceMode ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(m, IDM_SET_STARTMIN,    MF_BYCOMMAND | (g_serviceMode ? MF_GRAYED : MF_ENABLED));
     CheckMenuItem(m, IDM_SET_AUTOCLEAR,   MF_BYCOMMAND | (g_autoClear  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_LOGALL,      MF_BYCOMMAND | (g_logEvery   ? MF_CHECKED : MF_UNCHECKED));
     int zh = (_wcsicmp(g_profile.language, L"zh") == 0);
@@ -948,7 +972,62 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_SET_CLOSETOTRAY:
             g_closeToTray = !g_closeToTray; g_profile.closeToTray = g_closeToTray;
             SaveActive(); SyncMenuChecks(hwnd); return 0;
+        case IDM_SET_SERVICEMODE:
+            if (!g_usingService)
+            {
+                MessageBoxW(hwnd, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+                return 0;
+            }
+            if (!g_serviceMode)
+            {
+                if (!g_started)
+                {
+                    MessageBoxW(hwnd, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+                    return 0;
+                }
+                if (!g_proxyEnabled)
+                {
+                    g_proxyEnabled = TRUE;
+                    g_api.SetEnabled(TRUE);
+                    UpdateTitle();
+                }
+                SaveActive();                         // make sure the profile file is current
+                if (!ServiceModeSaveSnapshot())
+                {
+                    MessageBoxW(hwnd, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+                    return 0;
+                }
+                if (!IpcServiceModeEnable())
+                {
+                    PB_ServiceProfileDelete();        // do not leave a boot snapshot behind
+                    MessageBoxW(hwnd, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+                    return 0;
+                }
+                g_serviceMode = TRUE;
+                PB_SetServiceMode(TRUE);
+                // Service mode replaces the logon task: the service owns the engine from now on.
+                StartupDeleteTask();
+                PB_SetStartWithWindows(FALSE);
+                g_startup = FALSE;
+                SyncMenuChecks(hwnd);
+                MessageBoxW(hwnd, T(S_INFO_SERVICEMODE_ON), APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            }
+            else
+            {
+                if (!IpcServiceModeDisable())
+                {
+                    MessageBoxW(hwnd, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+                    return 0;
+                }
+                g_serviceMode = FALSE;
+                PB_SetServiceMode(FALSE);
+                PB_ServiceProfileDelete();
+                SyncMenuChecks(hwnd);
+                MessageBoxW(hwnd, T(S_INFO_SERVICEMODE_OFF), APP_TITLE, MB_OK | MB_ICONINFORMATION);
+            }
+            return 0;
         case IDM_SET_STARTUP:
+            if (g_serviceMode) return 0;   // grayed while the service owns the engine
             if (g_startup)
             {
                 StartupDeleteTask();
@@ -967,6 +1046,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             SyncMenuChecks(hwnd); return 0;
         case IDM_SET_STARTMIN:
+            if (g_serviceMode) return 0;   // grayed while the service owns the engine
             g_startMin = !g_startMin;
             PB_SetStartMinimized(g_startMin);
             SyncMenuChecks(hwnd); return 0;
@@ -1072,7 +1152,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        if (g_api.Stop) g_api.Stop();
+        // In service mode the service owns the engine: just disconnect, it keeps proxying.
+        if (!g_serviceMode && g_api.Stop) g_api.Stop();
         TrayRemove();
         KillTimer(hwnd, TIMER_LOG);
         LogStoreFree(&g_connStore);    // release buffered + pending log lines + the lock
@@ -1116,8 +1197,9 @@ static BOOL IsElevated(void)
 
 static BOOL ConnectEngine(void)
 {
+    g_usingService = FALSE;
     int rc = PB_LoadService(&g_api);
-    if (rc == PB_IPC_OK) return TRUE;
+    if (rc == PB_IPC_OK) { g_usingService = TRUE; return TRUE; }
 
     if (rc == PB_IPC_BUSY)
     {
@@ -1201,16 +1283,40 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     if (!ConnectEngine())
         return 1;
 
-    // Keep the Task Scheduler entry in sync with the saved preference and with this executable's
-    // path. An old HKCU Run entry pointing at this copy is migrated to a task and removed.
-    BOOL wantStartup = PB_GetStartWithWindows() != 0;
-    if (StartupMigrateLegacyRun())
+    // Service mode: ProxyBridgeSvc already owns the engine from the boot snapshot. Query it,
+    // reset the service engine so this GUI can apply its profile without duplicating the
+    // snapshot's rules, and remove the GUI logon task (service mode replaces it).
+    BOOL startupTaskError = FALSE;
+    if (g_usingService)
     {
-        wantStartup = TRUE;
-        g_startMin = PB_GetStartMinimized() != 0;   // the migration may have enabled it
+        g_serviceMode = IpcServiceModeGet() != 0;
+        PB_SetServiceMode(g_serviceMode);
     }
-    BOOL startupTaskError = wantStartup && !StartupEnsureTask();
-    g_startup = StartupIsEnabled();
+    if (g_serviceMode)
+    {
+        if (!IpcEngineReset())
+        {
+            MessageBoxW(NULL, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        StartupDeleteTask();
+        PB_SetStartWithWindows(FALSE);
+        g_startup = FALSE;
+    }
+    else
+    {
+        // Keep the Task Scheduler entry in sync with the saved preference and with this
+        // executable's path. An old HKCU Run entry pointing at this copy is migrated to a
+        // task and removed.
+        BOOL wantStartup = PB_GetStartWithWindows() != 0;
+        if (StartupMigrateLegacyRun())
+        {
+            wantStartup = TRUE;
+            g_startMin = PB_GetStartMinimized() != 0;   // the migration may have enabled it
+        }
+        startupTaskError = wantStartup && !StartupEnsureTask();
+        g_startup = StartupIsEnabled();
+    }
     startMinimized = forceMinimized || (startupLaunch && g_startMin);
 
     g_autoClear   = g_profile.autoClearLogs;
@@ -1280,6 +1386,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     g_started = g_api.Start();
     if (g_started) { ApplyRules(); LogStoreAdd(&g_actStore, T(S_STARTED)); }
     else LogStoreAdd(&g_actStore, T(S_STARTFAIL));
+    if (g_started && g_serviceMode) SaveActive();   // profile + service-mode snapshot
     if (startupTaskError)
     {
         wchar_t line[512];

@@ -1098,9 +1098,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 #include "ui/dialogs.h"
 
 
-// Connects to the engine. Normal path: the ProxyBridgeSvc service (installed once by setup)
-// so this process stays unprivileged. Fallback for a portable/unzipped copy with no service:
-// load ProxyBridgeCore.dll in-process, which needs elevation - relaunch elevated once.
+// Connects to the engine. Preferred path: the ProxyBridgeSvc service (installed once by setup).
+// This GUI is declared requireAdministrator, so a portable/unzipped copy with no service can
+// load ProxyBridgeCore.dll in-process directly; the relaunch-elevated branch below remains for
+// copies whose manifest is bypassed (for example RunAsInvoker).
 static BOOL IsElevated(void)
 {
     BOOL elevated = FALSE; HANDLE tok = NULL;
@@ -1134,10 +1135,10 @@ static BOOL ConnectEngine(void)
 
     if (rc == PB_IPC_DENIED)
     {
-        // The service refuses this account. Offer the elevated stand-alone mode as a fallback.
+        // The service refuses this account. Offer the stand-alone engine as a fallback.
         if (MessageBoxW(NULL, L"This account is not allowed to use the ProxyBridge service.\n"
                               L"Ask an administrator to add you to the \"ProxyBridge Users\" group, then sign out and in.\n"
-                              L"Run as administrator instead?",
+                              L"Use the stand-alone engine instead?",
                         APP_TITLE, MB_YESNO | MB_ICONWARNING) != IDYES)
             return FALSE;
     }

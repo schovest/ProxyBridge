@@ -120,7 +120,7 @@ function Invoke-Msvc([string]$name, [string]$body) {
 
 # resources for the GUI tests (menus, dialogs, icon, manifest) come from the real app.rc
 if ($tests | Where-Object { $_.src -contains $res }) {
-    $r = Invoke-Msvc 'rc' "cd /d `"$WinRoot\gui\res`" && rc /nologo /fo `"$Out\app.res`" app.rc"
+    $r = Invoke-Msvc 'rc' "cd /d `"$WinRoot\gui\res`" && rc /nologo /d PB_TEST_MANIFEST /fo `"$Out\app.res`" app.rc"
     if ($r.code -ne 0) { Write-Host "Resource compile failed:`n$($r.log -join "`n")" -ForegroundColor Red; exit 2 }
 }
 
@@ -169,16 +169,17 @@ if ($runStatic) {
     Check ([regex]::Match((Read-Text 'cli\main.c'), '#define VERSION "([^"]+)"').Groups[1].Value -eq $ver)       "cli VERSION is $ver"
     Check ([regex]::Match((Read-Text 'src\pb_internal.h'), '#define VERSION "([^"]+)"').Groups[1].Value -eq $ver) "engine VERSION is $ver"
     Check ([regex]::Match((Read-Text 'gui\res\app.manifest'), 'assemblyIdentity version="([^"]+)"').Groups[1].Value -eq "$ver.0") "app.manifest version is $ver.0"
+    Check ([regex]::Match((Read-Text 'gui\res\app.test.manifest'), 'assemblyIdentity version="([^"]+)"').Groups[1].Value -eq "$ver.0") "app.test.manifest version is $ver.0"
     Check ((Read-Text '..\CONTRIBUTING.md').Contains("ProxyBridge-Setup-$ver.exe")) "CONTRIBUTING.md names ProxyBridge-Setup-$ver.exe"
 
-    # 2. the installer: elevated, locked-down install folder, service ACL, normal-user launch, clean uninstall
+    # 2. the installer: elevated, locked-down install folder, service ACL, UAC app launch, clean uninstall
     Check ($nsi -match 'RequestExecutionLevel admin') 'installer runs elevated'
     $ic = [regex]::Match($nsi, 'icacls "\$INSTDIR"[^\r\n]*').Value
     Check ($ic -match '/inheritance:r') 'install folder: inheritance removed'
     Check ($ic -match '\*S-1-5-18:\(OI\)\(CI\)F' -and $ic -match '\*S-1-5-32-544:\(OI\)\(CI\)F') 'install folder: SYSTEM and Administrators full control'
     Check ($ic -match '\*S-1-5-32-545:\(OI\)\(CI\)RX' -and $ic -notmatch '\*S-1-5-32-545:[^ ]*(M|F|W)\b') 'install folder: Users read/execute only'
     Check ($nsi -match '--setup-users') 'installer creates the ProxyBridge Users group (--setup-users)'
-    Check ($nsi -match 'MUI_FINISHPAGE_RUN_FUNCTION\s+LaunchAppAsUser' -and $nsi -match 'explorer\.exe') 'finish page launches the app through Explorer (normal user)'
+    Check ($nsi -match 'MUI_FINISHPAGE_RUN_FUNCTION\s+LaunchAppAsUser' -and $nsi -match 'explorer\.exe') 'finish page launches the app through Explorer (UAC prompt for the admin app)'
     Check ($nsi -notmatch 'MUI_FINISHPAGE_RUN\s+"') 'finish page does not start the exe directly from the elevated installer'
     $sd = [regex]::Match($nsi, "sc sdset ProxyBridgeSvc `"([^`"]+)`"").Groups[1].Value
     Check ($sd -ne '') 'service permission list (sc sdset) is set'
@@ -208,7 +209,8 @@ if ($runStatic) {
     Check ($su -match '<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>') 'autostart task: no execution time limit'
     Check ($su -match '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>') 'autostart task: starts on battery'
     Check ($su -match '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>') 'autostart task: keeps running on battery'
-    Check ($su -match '<LogonType>InteractiveToken</LogonType>' -and $su -match '<RunLevel>LeastPrivilege</RunLevel>') 'autostart task: per-user interactive logon task'
+    Check ($su -match '<LogonType>InteractiveToken</LogonType>' -and $su -match '<RunLevel>HighestAvailable</RunLevel>') 'autostart task: per-user interactive task with highest privileges'
+    Check ((Read-Text 'gui\res\app.manifest') -match 'level="requireAdministrator"') 'GUI manifest requires administrator'
 
     # 3d. the Windows updater must stay on this fork's feed, never the upstream one
     $upd = Read-Text 'gui\ui\update.h'

@@ -11,7 +11,9 @@
 //   * DisallowStartIfOnBatteries = false and StopIfGoingOnBatteries = false - it starts and
 //     keeps running on battery power as well as on AC power;
 //   * StartWhenAvailable = true, MultipleInstancesPolicy = IgnoreNew and a RestartOnFailure
-//     policy (3 tries, 1 minute apart) so the app stays up.
+//     policy (3 tries, 1 minute apart) so the app stays up;
+//   * HighestAvailable so Task Scheduler starts the elevated GUI with "Run with highest
+//     privileges" checked (the executable itself is declared requireAdministrator).
 // Older builds used a HKCU\...\Run value; an existing value for this executable is migrated
 // to a task and removed.
 #ifndef PB_UI_STARTUP_H
@@ -205,7 +207,7 @@ static BOOL StartupBuildTaskXml(wchar_t* out, size_t cch, const wchar_t* exe, co
         L"    <Principal id=\"Author\">\n"
         L"      <UserId>%ls</UserId>\n"
         L"      <LogonType>InteractiveToken</LogonType>\n"
-        L"      <RunLevel>LeastPrivilege</RunLevel>\n"
+        L"      <RunLevel>HighestAvailable</RunLevel>\n"
         L"    </Principal>\n"
         L"  </Principals>\n"
         L"  <Settings>\n"
@@ -243,8 +245,9 @@ static BOOL StartupBuildTaskXml(wchar_t* out, size_t cch, const wchar_t* exe, co
     return n > 0;
 }
 
-// Creates (or refreshes) the task and remembers which executable it points at. Requires no
-// elevation: the task runs in the interactive session with the user's normal rights.
+// Creates (or refreshes) the task and remembers which executable it points at. This needs an
+// elevated caller (the GUI manifest requires administrator), because the task is registered
+// with highest privileges.
 static BOOL StartupCreateTask(void)
 {
     wchar_t exe[MAX_PATH] = L"";

@@ -37,7 +37,8 @@ Universal proxy client for Windows applications - route any application through 
 ## Installation
 
 1. Download the latest `ProxyBridge-Setup-X.X.X.exe` from this fork's [Releases](https://github.com/schovest/ProxyBridge/releases) page
-2. Run the installer with Administrator privileges
+2. Run the installer with Administrator privileges. The installed GUI is also declared
+   `requireAdministrator`, so Windows prompts for elevation when you launch it manually.
 3. The installer will:
    - Install ProxyBridge to `C:\Program Files\ProxyBridge`
    - Add the install directory to your system PATH (GUI, CLI, and DLL all accessible)
@@ -51,7 +52,8 @@ Universal proxy client for Windows applications - route any application through 
 
 ### GUI Application
 
-Launch `ProxyBridge.exe` with Administrator privileges for an intuitive graphical interface.
+Launch `ProxyBridge.exe` for an intuitive graphical interface. The executable's manifest
+declares `requireAdministrator`, so Windows shows the normal UAC prompt on a manual launch.
 
 #### Proxy Settings
 
@@ -104,7 +106,9 @@ Task Scheduler:
 - **Run task as soon as possible after a scheduled start is missed** is on, **if the task is
   already running: do not start a new instance**, and it restarts after a failure (3 attempts,
   one minute apart).
-- **Run with the user's normal rights** (`LeastPrivilege`); the privileged engine stays in the
+- **Run with highest privileges** (`HighestAvailable`): the task starts the GUI elevated at
+  logon without a UAC prompt. The executable itself is declared `requireAdministrator`, so a
+  manual launch shows the normal UAC prompt; the privileged engine still lives in the
   `ProxyBridgeSvc` service.
 
 **Settings → Start Minimized at Boot** (`开机时最小化`) makes the logon start hide the main

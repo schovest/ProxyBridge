@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="4.4.0.0" processorArchitecture="*" name="InterceptSuite.ProxyBridge.NativeGUI" type="win32"/>
-  <!-- No elevation: the WinDivert-owning engine runs in the ProxyBridgeSvc service (installed
-       once by the setup program), and this GUI talks to it over a named pipe. -->
+  <!-- Administrator: ProxyBridge manages a machine-wide WinDivert engine, the
+       ProxyBridgeSvc service and a per-user Task Scheduler autostart task. Manual launches
+       show the normal UAC prompt; the autostart task is registered with highest privileges
+       and starts this executable elevated at logon without a UAC prompt. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

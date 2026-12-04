@@ -1,9 +1,10 @@
 // pb_ipc.h - PBApi backed by ProxyBridgeSvc.exe over named pipes (see src/service/pb_proto.h).
 //
-// This is how the unprivileged GUI drives the engine: the service (LocalSystem, installed
-// once by the installer) owns ProxyBridgeCore.dll and WinDivert; the GUI only needs to open
-// the pipes. The function table is identical to the one PB_LoadDirect() fills in, so the
-// rest of the GUI does not know which path is in use.
+// This is how the GUI normally drives the engine: the service (LocalSystem, installed once by
+// the installer) owns ProxyBridgeCore.dll and WinDivert; the GUI only needs to open the pipes.
+// The GUI itself is declared requireAdministrator, but it still prefers the service so the
+// engine has one owner. The function table is identical to the one PB_LoadDirect() fills in,
+// so the rest of the GUI does not know which path is in use.
 //
 // Callbacks (log / connection / proxy-test lines) are delivered on a reader thread, the same
 // "native thread - never touch UI directly" contract as the in-process engine.

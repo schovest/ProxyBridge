@@ -83,7 +83,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
         CHECK(wcsstr(xml, L"<LogonTrigger>") != NULL);
         CHECK(wcsstr(xml, L"<UserId>S-1-5-21-1-2-3-1001</UserId>") != NULL);
         CHECK(wcsstr(xml, L"<LogonType>InteractiveToken</LogonType>") != NULL);
-        CHECK(wcsstr(xml, L"<RunLevel>LeastPrivilege</RunLevel>") != NULL);
+        CHECK(wcsstr(xml, L"<RunLevel>HighestAvailable</RunLevel>") != NULL);
         /* never stop for running too long (the task must be able to run forever) */
         CHECK(wcsstr(xml, L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") != NULL);
         /* start and keep running on battery as well as on AC power */

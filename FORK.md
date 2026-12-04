@@ -9,8 +9,10 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
 1. **开机自启改为 Windows 任务计划程序任务**
    - 任务名：`ProxyBridge`（任务计划程序库根目录，当前用户）
    - 触发方式：**当前用户登录时**（不是 `HKCU\...\Run`）
-   - 使用当前用户的 SID 触发，普通用户权限运行（`LeastPrivilege`），不需要 UAC；
-     抓包引擎仍由 `ProxyBridgeSvc` 服务以 SYSTEM 权限运行
+   - 使用当前用户的 SID 触发，任务勾选**“使用最高权限运行”**
+     （`RunLevel = HighestAvailable`）；`ProxyBridge.exe` 清单声明
+     `requireAdministrator`，手动启动会弹 UAC，登录任务由任务计划直接以提升权限启动
+   - 抓包引擎仍由 `ProxyBridgeSvc` 服务以 SYSTEM 权限运行
    - 旧版本写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyBridge`
      值会在应用启动时自动迁移为任务并删除，避免重复启动；旧命令带 `--minimized` 时
      会一并勾选“开机时最小化”，保持原来的启动行为
@@ -29,6 +31,7 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
    - `StartWhenAvailable = true`：错过计划启动后尽快补启动
    - `MultipleInstancesPolicy = IgnoreNew`：不会重复启动第二个实例
    - `RestartOnFailure`：异常退出后每 1 分钟重试，最多 3 次
+   - `RunLevel = HighestAvailable`：任务计划里勾选“使用最高权限运行”
    - 登录触发器延迟 5 秒，避开登录瞬间桌面/托盘尚未就绪的问题
 
 ## 仓库与更新源（避免被官方覆盖）
@@ -74,8 +77,9 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
 
 ## 使用
 
-1. 构建并在 Windows 上安装（见下文），正常启动 `ProxyBridge.exe`。
-2. **设置 → 开机时运行**：创建任务计划任务。菜单会显示勾选状态。
+1. 构建并在 Windows 上安装（见下文）。`ProxyBridge.exe` 清单要求管理员权限，手动启动时
+   在 UAC 提示中确认。
+2. **设置 → 开机时运行**：创建任务计划任务（勾选“使用最高权限运行”）。菜单会显示勾选状态。
 3. 如果需要登录后直接收进托盘，再勾选 **设置 → 开机时最小化**。
 4. 关闭“开机时运行”会删除任务、迁移标记和旧 Run 值。
 5. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，应用下次启动会自动重建。
@@ -93,6 +97,13 @@ fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改�
     <Delay>PT5S</Delay>
   </LogonTrigger>
 </Triggers>
+<Principals>
+  <Principal id="Author">
+    <UserId>&lt;当前用户 SID&gt;</UserId>
+    <LogonType>InteractiveToken</LogonType>
+    <RunLevel>HighestAvailable</RunLevel>
+  </Principal>
+</Principals>
 <Settings>
   <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
   <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -146,6 +157,8 @@ schtasks /Query /TN "ProxyBridge" /XML | more
 应确认：
 
 - 触发器：`登录时` / `At log on`
+- 常规 → **“使用最高权限运行”**：已勾选，XML 中为
+  `<RunLevel>HighestAvailable</RunLevel>`
 - “如果任务运行时间超过以下时间，停止任务”：未勾选，XML 中为
   `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`
 - “只有在计算机使用交流电源时才启动此任务”：未勾选
@@ -157,6 +170,9 @@ schtasks /Query /TN "ProxyBridge" /XML | more
 - **登录触发 vs. 开机触发**：这个程序有 GUI 和托盘图标，必须运行在已登录的用户会话中。
   真正的“开机（boot）”触发会在 session 0 启动，没有桌面和托盘，所以这里使用当前用户
   “登录时”触发。效果是登录 Windows 后自动启动。
+- **管理员权限**：`ProxyBridge.exe` 的清单为 `requireAdministrator`，手动启动会弹 UAC；
+  登录任务以 `HighestAvailable` 启动，不再弹 UAC。因此启用“开机时运行”需要使用管理员
+  账户（应用本身已提升）。
 - **多用户**：任务名固定为 `ProxyBridge`，同一台电脑上最后一个启用该选项的用户会拥有该
   任务；每个用户的 `settings.json` 和配置是独立的。
 - **更新器**：`帮助 → 检查更新` 已改为读取本 fork 的 `proxybridge.json`，CLI 的

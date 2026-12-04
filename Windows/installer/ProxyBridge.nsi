@@ -38,9 +38,9 @@ RequestExecutionLevel admin
 !insertmacro MUI_PAGE_INSTFILES
 
 ; Finish page offers to launch ProxyBridge - checkbox is checked by default.
-; The installer runs elevated, and a program it starts directly would inherit administrator rights. ProxyBridge is
-; meant to run as a normal user (the engine service does the privileged work), so launch it through Explorer, which
-; starts it with the signed-in user's normal rights.
+; ProxyBridge.exe is declared requireAdministrator. Launching it through Explorer lets Windows
+; show the normal UAC prompt for the signed-in user instead of silently inheriting this
+; installer's elevated token.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchAppAsUser
 !define MUI_FINISHPAGE_RUN_TEXT "Run ProxyBridge now"
@@ -107,16 +107,17 @@ Section "MainSection" SEC01
   Delete "$INSTDIR\libHarfBuzzSharp.dll"
   Delete "$INSTDIR\libSkiaSharp.dll"
 
-  ; Register the engine service once. It runs as LocalSystem and starts with Windows, so the
-  ; ProxyBridge app itself never needs administrator rights. The service ACL lets interactive
-  ; users start it (never stop or reconfigure it), in case it was stopped.
+  ; Register the engine service once. It runs as LocalSystem and starts with Windows. The GUI
+  ; is declared requireAdministrator, but still prefers the service so the WinDivert engine and
+  ; the named-pipe protocol have one owner. The service ACL lets interactive users start it
+  ; (never stop or reconfigure it), in case it was stopped.
   nsExec::ExecToLog 'sc delete ProxyBridgeSvc'
   ; Remove the inbound firewall rules the engine added for its relay (one per executable).
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all program="$INSTDIR\ProxyBridgeSvc.exe"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all program="$INSTDIR\ProxyBridge.exe"'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all program="$INSTDIR\ProxyBridge_CLI.exe"'
   nsExec::ExecToLog 'sc create ProxyBridgeSvc binPath= "\"$INSTDIR\ProxyBridgeSvc.exe\"" start= auto DisplayName= "ProxyBridge Service"'
-  nsExec::ExecToLog 'sc description ProxyBridgeSvc "Privileged traffic-redirection engine for ProxyBridge. Lets the ProxyBridge app run without administrator rights."'
+  nsExec::ExecToLog 'sc description ProxyBridgeSvc "Privileged traffic-redirection engine for ProxyBridge. Runs as LocalSystem and is controlled by the GUI over a named pipe."'
   nsExec::ExecToLog 'sc sdset ProxyBridgeSvc "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
   ; Local group that may drive the service; the signed-in user is added to it.
   nsExec::ExecToLog '"$INSTDIR\ProxyBridgeSvc.exe" --setup-users'

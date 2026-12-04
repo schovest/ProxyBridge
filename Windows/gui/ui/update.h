@@ -9,7 +9,9 @@
 #include "../profile/json.h"
 #pragma comment(lib, "winhttp.lib")
 
-#define UPD_FEED_URL  L"https://download.interceptsuite.com/proxybridge.json"
+// This fork's update feed (see proxybridge.json in the repository root). Keeping it on the
+// fork prevents the upstream updater from replacing the fork with an official build.
+#define UPD_FEED_URL  L"https://raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json"
 
 #define WM_APP_UPDATE  (WM_APP + 6)   // check worker -> main window (result)
 #define WM_APP_DLPROG  (WM_APP + 7)   // download worker -> dialog (percent)
@@ -65,11 +67,19 @@ static HINTERNET UpdOpenGet(const wchar_t* url, HINTERNET* sOut, HINTERNET* cOut
     if (!c) { WinHttpCloseHandle(s); return NULL; }
     HINTERNET r = WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER,
                                      WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0);
-    if (!r ||
-        !WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    if (!r)
+    {
+        WinHttpCloseHandle(c); WinHttpCloseHandle(s);
+        return NULL;
+    }
+    // GitHub release assets redirect to objects.githubusercontent.com. The default WinHTTP
+    // policy does not follow redirects, so allow them for both the feed and the installer.
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+    if (!WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(r, NULL))
     {
-        if (r) WinHttpCloseHandle(r);
+        WinHttpCloseHandle(r);
         WinHttpCloseHandle(c); WinHttpCloseHandle(s);
         return NULL;
     }

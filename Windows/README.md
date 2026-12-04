@@ -36,7 +36,7 @@ Universal proxy client for Windows applications - route any application through 
 
 ## Installation
 
-1. Download the latest `ProxyBridge-Setup-X.X.X.exe` from the [Releases](https://github.com/InterceptSuite/ProxyBridge/releases) page
+1. Download the latest `ProxyBridge-Setup-X.X.X.exe` from this fork's [Releases](https://github.com/schovest/ProxyBridge/releases) page
 2. Run the installer with Administrator privileges
 3. The installer will:
    - Install ProxyBridge to `C:\Program Files\ProxyBridge`

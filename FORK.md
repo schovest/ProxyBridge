@@ -31,6 +31,42 @@ fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装
    - `RestartOnFailure`：异常退出后每 1 分钟重试，最多 3 次
    - 登录触发器延迟 5 秒，避开登录瞬间桌面/托盘尚未就绪的问题
 
+## 仓库与更新源（避免被官方覆盖）
+
+- GitHub fork：<https://github.com/schovest/ProxyBridge>
+- 远程地址：
+  - `origin` → `https://github.com/schovest/ProxyBridge.git`（fork，默认拉取/推送）
+  - `upstream` → `https://github.com/InterceptSuite/ProxyBridge.git`（官方，仅手动同步）
+- Windows 的检查更新地址已改为本 fork 的
+  [`proxybridge.json`](proxybridge.json)：
+  `https://raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json`
+- 当前 feed 的 `version` 是 `4.3.0`、`download` 为空，所以不会提示更新，更不会下载/安装
+  官方安装包。只有你更新这个文件后，fork 才会提示更新。
+- 更新器已允许 HTTP 重定向，因此 `download` 可以直接填 GitHub Releases 的安装包地址
+  （GitHub 会 302 到 `objects.githubusercontent.com`）。
+
+发布 fork 新版本时：
+
+1. 修改版本号（`Windows\gui\res\resource.h`、`app.manifest`、`ProxyBridge.nsi`、
+   CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows\tests\run_tests.ps1` 有一致性检查）。
+2. 在 Windows 上构建 `ProxyBridge-Setup-X.Y.Z.exe`。
+3. 在 fork 的 GitHub Releases 发布安装包。
+4. 编辑 [`proxybridge.json`](proxybridge.json)：
+   ```json
+   {
+     "windows": {
+       "version": "X.Y.Z",
+       "download": "https://github.com/schovest/ProxyBridge/releases/download/vX.Y.Z/ProxyBridge-Setup-X.Y.Z.exe",
+       "release_notes": "https://github.com/schovest/ProxyBridge/releases/tag/vX.Y.Z",
+       "release_date": "2026-12-04"
+     }
+   }
+   ```
+5. 提交并推送 `master`。`download` 留空可临时关闭更新提示。
+
+> 如果 fork 的默认分支不叫 `master`，记得同步修改
+> `Windows/gui/ui/update.h` 里的 `UPD_FEED_URL`。
+
 ## 使用
 
 1. 构建并在 Windows 上安装（见下文），正常启动 `ProxyBridge.exe`。

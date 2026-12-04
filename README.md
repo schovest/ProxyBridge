@@ -47,24 +47,31 @@ ProxyBridge is a free, open-source proxy client (Proxifier alternative) for **Wi
 ## Download
 
 <p align="center">
-  <a href="https://proxybridge.interceptsuite.com/download/">
-    <strong>Download ProxyBridge</strong>
+  <a href="https://github.com/schovest/ProxyBridge/releases">
+    <strong>Download ProxyBridge (fork)</strong>
   </a>
   <br/>
   <sub>Windows x64 · macOS (x64 & arm64) · Linux (x64 & ARM64)</sub>
 </p>
+
+> This repository is a fork of [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge).
+> See [FORK.md](FORK.md) for the Windows Task Scheduler autostart / start-minimized changes and
+> the fork-specific update feed.
 
 The Android app is in closed testing on Google Play. To get access, join the [ProxyBridge testers group](https://groups.google.com/g/proxybridge-testers) with the Google account you use on your phone, then install the app from Google Play. You can also build it from source, see [Android](Android/README.md).
 
 The iOS app is still in testing, so there is no public release for it yet. You can build it from source, see [iOS](iOS/README.md).
 
 <p align="center">
-  <a href="https://github.com/InterceptSuite/ProxyBridge/releases">Older versions</a>
+  <a href="https://github.com/schovest/ProxyBridge/releases">Older versions</a>
 </p>
 
 
 > [!CAUTION]
-> **Beware of fake ProxyBridge downloads.** Some unofficial sites distribute malware under the ProxyBridge name. Download only from this repository or [interceptsuite.com/download/proxybridge](https://proxybridge.interceptsuite.com/download/), or build from source. ProxyBridge contacts no server except its update feed (`download.interceptsuite.com/proxybridge.json`), on launch or when you check for updates.
+> **Beware of fake ProxyBridge downloads.** Download only from this fork's [Releases](https://github.com/schovest/ProxyBridge/releases)
+> page or build from source. This fork contacts no server except its own Windows update feed
+> (`raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json`), on launch or when you
+> check for updates. The upstream project is [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge).
 
 ## Features
 

@@ -1,6 +1,28 @@
 name: Test callee
 on:
+  push:
+    branches: [ master, dev ]
+    paths:
+      - 'Windows/**'
+      - '!Windows/**.md'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    branches: [ master, dev ]
+    paths:
+      - 'Windows/**'
+      - '!Windows/**.md'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
   workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to build; defaults to the event/caller SHA'
+        required: false
+        type: string
+
+permissions:
+  contents: read
 jobs:
   hi:
     runs-on: ubuntu-latest

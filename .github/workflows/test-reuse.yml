@@ -6,3 +6,5 @@ permissions:
 jobs:
   w:
     uses: ./.github/workflows/test-callee.yml
+    with:
+      ref: master

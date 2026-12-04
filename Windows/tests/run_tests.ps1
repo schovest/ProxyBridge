@@ -178,11 +178,12 @@ if ($runStatic) {
     Check ($ic -match '/inheritance:r') 'install folder: inheritance removed'
     Check ($ic -match '\*S-1-5-18:\(OI\)\(CI\)F' -and $ic -match '\*S-1-5-32-544:\(OI\)\(CI\)F') 'install folder: SYSTEM and Administrators full control'
     Check ($ic -match '\*S-1-5-32-545:\(OI\)\(CI\)RX' -and $ic -notmatch '\*S-1-5-32-545:[^ ]*(M|F|W)\b') 'install folder: Users read/execute only'
-    Check ($nsi -match 'CreateDirectory "\$COMMONAPPDATA\\ProxyBridge"') 'installer creates the service-mode ProgramData folder'
-    $pda = [regex]::Match($nsi, 'icacls "\$COMMONAPPDATA\\ProxyBridge"[^\r\n]*').Value
+    Check ($nsi -match 'SetShellVarContext all[\s\S]*?CreateDirectory "\$APPDATA\\ProxyBridge"') 'installer creates the service-mode ProgramData folder'
+    $pda = [regex]::Match($nsi, 'icacls "\$APPDATA\\ProxyBridge"[^\r\n]*').Value
     Check ($pda -match '\*S-1-5-18:\(OI\)\(CI\)F' -and $pda -match '\*S-1-5-32-544:\(OI\)\(CI\)F') 'service-mode folder: SYSTEM and Administrators full control'
     Check ($pda -notmatch '\*S-1-5-32-545') 'service-mode folder: Users have no access'
-    Check ($nsi -match 'Delete "\$COMMONAPPDATA\\ProxyBridge\\service\.pbprofile"') 'uninstaller removes the service-mode profile'
+    Check ($nsi -match 'Delete "\$APPDATA\\ProxyBridge\\service\.pbprofile"') 'uninstaller removes the service-mode profile'
+    Check ($nsi -notmatch 'COMMONAPPDATA') 'installer does not use the undefined $COMMONAPPDATA'
     Check ((Read-Text 'compile.ps1') -match 'gui\\profile\\profile\.c') 'service build includes the profile parser'
     Check ($nsi -match '--setup-users') 'installer creates the ProxyBridge Users group (--setup-users)'
     Check ($nsi -match 'MUI_FINISHPAGE_RUN_FUNCTION\s+LaunchAppAsUser' -and $nsi -match 'explorer\.exe') 'finish page launches the app through Explorer (UAC prompt for the admin app)'

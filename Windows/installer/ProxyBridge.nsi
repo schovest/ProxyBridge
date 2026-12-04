@@ -124,8 +124,12 @@ Section "MainSection" SEC01
 
   ; Service mode: ProxyBridgeSvc loads %ProgramData%\ProxyBridge\service.pbprofile at boot.
   ; That file contains proxy credentials, so only SYSTEM and Administrators may access it.
-  CreateDirectory "$COMMONAPPDATA\ProxyBridge"
-  nsExec::ExecToLog 'icacls "$COMMONAPPDATA\ProxyBridge" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  ; NSIS has no $COMMONAPPDATA constant; "$APPDATA" with the all-users shell context is
+  ; C:\ProgramData (the same folder as %ProgramData%).
+  SetShellVarContext all
+  CreateDirectory "$APPDATA\ProxyBridge"
+  nsExec::ExecToLog 'icacls "$APPDATA\ProxyBridge" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  SetShellVarContext current
 
   nsExec::ExecToLog 'sc start ProxyBridgeSvc'
 
@@ -175,9 +179,11 @@ Section Uninstall
   Sleep 1500
   nsExec::ExecToLog 'sc delete ProxyBridgeSvc'
   nsExec::ExecToLog 'net localgroup "ProxyBridge Users" /delete'
-  Delete "$COMMONAPPDATA\ProxyBridge\service.pbprofile"
-  Delete "$COMMONAPPDATA\ProxyBridge\service.log"
-  RMDir "$COMMONAPPDATA\ProxyBridge"
+  SetShellVarContext all
+  Delete "$APPDATA\ProxyBridge\service.pbprofile"
+  Delete "$APPDATA\ProxyBridge\service.log"
+  RMDir "$APPDATA\ProxyBridge"
+  SetShellVarContext current
   DeleteRegKey HKLM "SOFTWARE\ProxyBridge\AllowedSids"
   DeleteRegKey /ifempty HKLM "SOFTWARE\ProxyBridge"
   nsExec::ExecToLog 'schtasks /Delete /F /TN "ProxyBridge"'

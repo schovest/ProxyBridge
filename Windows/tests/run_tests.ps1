@@ -210,6 +210,13 @@ if ($runStatic) {
     Check ($su -match '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>') 'autostart task: keeps running on battery'
     Check ($su -match '<LogonType>InteractiveToken</LogonType>' -and $su -match '<RunLevel>LeastPrivilege</RunLevel>') 'autostart task: per-user interactive logon task'
 
+    # 3d. the Windows updater must stay on this fork's feed, never the upstream one
+    $upd = Read-Text 'gui\ui\update.h'
+    Check ($upd -match 'raw\.githubusercontent\.com/schovest/ProxyBridge/master/proxybridge\.json') 'update feed points at the fork'
+    Check ($upd -notmatch 'download\.interceptsuite\.com') 'update feed does not use the official server'
+    $feed = Get-Content (Join-Path $RepoRoot 'proxybridge.json') -Raw | ConvertFrom-Json
+    Check ($feed.windows.version -match '^\d+\.\d+\.\d+$') 'fork update feed has a valid Windows version'
+
     # 4. wiring: every test source is run by this script, and the workflow runs this script
     $self = [IO.File]::ReadAllText($PSCommandPath)
     foreach ($f in Get-ChildItem $PSScriptRoot -Filter 'test_*.c') { Check ($self.Contains("n='$($f.BaseName)'")) "tests\$($f.Name) is registered in run_tests.ps1" }

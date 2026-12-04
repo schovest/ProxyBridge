@@ -37,9 +37,11 @@ fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装
 - 远程地址：
   - `origin` → `https://github.com/schovest/ProxyBridge.git`（fork，默认拉取/推送）
   - `upstream` → `https://github.com/InterceptSuite/ProxyBridge.git`（官方，仅手动同步）
-- Windows 的检查更新地址已改为本 fork 的
+- Windows GUI 的检查更新地址已改为本 fork 的
   [`proxybridge.json`](proxybridge.json)：
   `https://raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json`
+- Windows CLI 的 `--update` 也改为查询本 fork 的 GitHub Releases API
+  （`/repos/schovest/ProxyBridge/releases/latest`），不会下载官方安装包。
 - 当前 feed 的 `version` 是 `4.3.0`、`download` 为空，所以不会提示更新，更不会下载/安装
   官方安装包。只有你更新这个文件后，fork 才会提示更新。
 - 更新器已允许 HTTP 重定向，因此 `download` 可以直接填 GitHub Releases 的安装包地址

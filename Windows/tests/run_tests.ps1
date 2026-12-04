@@ -216,6 +216,9 @@ if ($runStatic) {
     Check ($upd -notmatch 'download\.interceptsuite\.com') 'update feed does not use the official server'
     $feed = Get-Content (Join-Path $RepoRoot 'proxybridge.json') -Raw | ConvertFrom-Json
     Check ($feed.windows.version -match '^\d+\.\d+\.\d+$') 'fork update feed has a valid Windows version'
+    $cli = Read-Text 'cli\main.c'
+    Check ($cli -match '/repos/schovest/ProxyBridge/releases/latest') 'CLI update check uses the fork'
+    Check ($cli -notmatch 'InterceptSuite/ProxyBridge/releases') 'CLI update check does not use upstream releases'
 
     # 4. wiring: every test source is run by this script, and the workflow runs this script
     $self = [IO.File]::ReadAllText($PSCommandPath)

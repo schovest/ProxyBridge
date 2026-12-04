@@ -195,7 +195,7 @@ static void show_banner(void)
     printf("  Universal proxy client for Windows applications\n");
     printf("\n");
     printf("\tAuthor: Sourav Kalal/InterceptSuite\n");
-    printf("\tGitHub: https://github.com/InterceptSuite/ProxyBridge\n");
+    printf("\tGitHub: https://github.com/schovest/ProxyBridge\n");
     printf("\n");
 }
 
@@ -691,6 +691,10 @@ static bool download_file(const char* url, const char* dest_path)
         return false;
     }
 
+    // GitHub release assets redirect to objects.githubusercontent.com.
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+
     bool ok = false;
     if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                            WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
@@ -761,7 +765,7 @@ static void do_update(void)
     if (!conn) { WinHttpCloseHandle(sess); printf("ERROR: Connection failed.\n"); return; }
 
     HINTERNET req = WinHttpOpenRequest(conn, L"GET",
-        L"/repos/InterceptSuite/ProxyBridge/releases/latest",
+        L"/repos/schovest/ProxyBridge/releases/latest",
         NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
         WINHTTP_FLAG_SECURE);
     if (!req)

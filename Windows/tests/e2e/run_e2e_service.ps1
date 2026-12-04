@@ -13,6 +13,7 @@
                    a second client (BUSY), a client that dies (the engine is released), with real traffic
     live data      Live Connections: process, proxy, rule, destination, and sent/received compared with the real transfer
     the app        ProxyBridge.exe started with a profile applies it to the service and the traffic follows
+    service mode   boot snapshot in %ProgramData%, no GUI needed, CLI install/status, survives a GUI kill
     uninstaller    service, group, driver, files and PATH are really gone
 
   It INSTALLS SOFTWARE, LOADS THE KERNEL DRIVER and creates a local user. It is meant for a disposable CI runner (the
@@ -349,7 +350,8 @@ try {
         ProxyConfigs = @(@{ Id = 1; Name = 'nexus-open'; Type = 'SOCKS5'; Host = '127.0.0.1'; Port = "$PORT_OPEN"; Username = ''; Password = ''; SendDomainToProxy = $true })
         ProxyRules = @(@{ Name = 'pbe_gui.exe'; ProcessName = 'pbe_gui.exe'; TargetHosts = '*'; TargetPorts = '*'; TargetDomains = '*'; Protocol = 'TCP'
                           Action = 'PROXY'; IsEnabled = $true; LocalhostViaProxy = $false; ProxyConfigId = 1 }) }
-    ($profile | ConvertTo-Json -Depth 6) | Set-Content -Path (Join-Path $profDir 'e2e.pbprofile') -Encoding UTF8
+    $profilePath = Join-Path $profDir 'e2e.pbprofile'
+    ($profile | ConvertTo-Json -Depth 6) | Set-Content -Path $profilePath -Encoding UTF8
     (@{ ActiveProfileName = 'e2e'; CheckForUpdatesOnStartup = $false; LastUpdateCheck = ''; StartWithWindows = $false } | ConvertTo-Json) |
         Set-Content -Path (Join-Path $appData 'ProxyBridge\settings.json') -Encoding UTF8
     Direct-Open 'Before the app starts the program is not proxied' $exe.gui
@@ -370,6 +372,55 @@ try {
         Check 'The service keeps running after the app closed' ((Get-Service ProxyBridgeSvc).Status -eq 'Running')
         Direct-Open 'After the app closed the engine is released (no proxy)' $exe.gui
         Check 'The service accepts a new client after the app closed' ((Probe) -eq 'CONNECTED')
+    }
+
+    # ======================= service mode (boot snapshot, no GUI) =======================
+    Write-Host "`n=== service mode: boot snapshot without a GUI" -ForegroundColor Cyan
+    $pdata = Join-Path $env:ProgramData 'ProxyBridge'
+    $svcProfilePath = Join-Path $pdata 'service.pbprofile'
+    Check 'The installer created the service-mode folder' (Test-Path $pdata) $pdata
+    $pdataAcl = (& icacls.exe $pdata 2>&1 | Out-String)
+    Check 'Service-mode folder: SYSTEM/Administrators only' ($pdataAcl -match 'BUILTIN\\Administrators' -and $pdataAcl -notmatch 'BUILTIN\\Users') $pdataAcl
+    Copy-Item $profilePath $svcProfilePath -Force
+    Restart-Service ProxyBridgeSvc -Force
+    $svc = Get-Service ProxyBridgeSvc
+    for ($i = 0; $i -lt 30 -and $svc.Status -ne 'Running'; $i++) { Start-Sleep -Seconds 1; $svc.Refresh() }
+    Check 'The service restarts with the boot snapshot' ($svc.Status -eq 'Running') "status $($svc.Status)"
+    Check 'The service-mode engine starts without a GUI client' (Wait-Port 34010 30)
+    Start-Sleep -Seconds 3
+    Via-Open 'Service mode: the saved profile proxies pbe_gui.exe with no GUI' $exe.gui
+    $svcLog = Join-Path $pdata 'service.log'
+    $svcLogText = if (Test-Path $svcLog) { (Get-Content $svcLog -Raw -ErrorAction SilentlyContinue) } else { '' }
+    Check 'Service-mode log records the boot snapshot' ($svcLogText -match 'engine started from snapshot') 'service.log'
+    $cli = Join-Path $inst 'ProxyBridge_CLI.exe'
+    $st = (& $cli --service-status 2>&1 | Out-String)
+    Check 'CLI --service-status reports the service-mode profile' ($st -match 'Service-mode profile: present' -and $st -match 'configured') $st
+
+    Write-Host "`n=== CLI installs the service-mode profile" -ForegroundColor Cyan
+    $ci = (& $cli --service-install $profilePath 2>&1 | Out-String)
+    Check 'CLI --service-install succeeds' ($LASTEXITCODE -eq 0) $ci
+    if ($LASTEXITCODE -eq 0) {
+        $svc = Get-Service ProxyBridgeSvc
+        for ($i = 0; $i -lt 30 -and $svc.Status -ne 'Running'; $i++) { Start-Sleep -Seconds 1; $svc.Refresh() }
+        Check 'The service is running after CLI install' ($svc.Status -eq 'Running') "status $($svc.Status)"
+        Check 'The engine is back after CLI install' (Wait-Port 34010 30)
+        Via-Open 'CLI install: the service-mode profile proxies pbe_gui.exe' $exe.gui
+    }
+
+    Write-Host "`n=== service mode survives the GUI closing" -ForegroundColor Cyan
+    $oldAppData = $env:APPDATA; $env:APPDATA = $appData
+    try { $gui = Start-Process -FilePath (Join-Path $inst 'ProxyBridge.exe') -PassThru } finally { $env:APPDATA = $oldAppData }
+    $win = $false
+    for ($i = 0; $i -lt 60 -and -not $gui.HasExited; $i++) { $gui.Refresh(); if ($gui.MainWindowHandle -ne 0) { $win = $true; break }; Start-Sleep -Milliseconds 500 }
+    Check 'The GUI opens while service mode is on' ($win -and -not $gui.HasExited) "window title '$($gui.MainWindowTitle)'"
+    if ($win) {
+        Start-Sleep -Seconds 5
+        Check 'The GUI connected to the service (BUSY for others)' ((Probe) -match 'BUSY')
+        Via-Open 'The GUI profile is applied in service mode' $exe.gui
+        Stop-Process -Id $gui.Id -Force
+        Start-Sleep -Seconds 8
+        Check 'The service is still running after the GUI was killed' ((Get-Service ProxyBridgeSvc).Status -eq 'Running')
+        Via-Open 'Service mode keeps proxying after the GUI was killed' $exe.gui
     }
 }
 catch {
@@ -393,6 +444,7 @@ if (Test-Path (Join-Path $inst 'uninst.exe')) {
     Check 'Uninstaller finishes silently' ($u.ExitCode -eq 0) "exit code $($u.ExitCode)"
     Start-Sleep -Seconds 2
     Check 'The service is gone' (-not (Get-Service ProxyBridgeSvc -ErrorAction SilentlyContinue))
+    Check 'The service-mode profile is removed' (-not (Test-Path (Join-Path $env:ProgramData 'ProxyBridge\service.pbprofile')))
     Check 'The "ProxyBridge Users" group is gone' ((& net.exe localgroup 'ProxyBridge Users' 2>&1 | Out-String) -notmatch 'Members')
     Check 'The WinDivert driver service is gone' (-not (Get-Service WinDivert -ErrorAction SilentlyContinue))
     Check 'The program files are removed' (@('ProxyBridge.exe', 'ProxyBridge_CLI.exe', 'ProxyBridgeCore.dll', 'ProxyBridgeSvc.exe', 'WinDivert.dll', 'WinDivert64.sys' |

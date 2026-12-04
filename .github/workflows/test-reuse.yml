@@ -1,0 +1,10 @@
+name: Test reuse
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  w:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      ref: master

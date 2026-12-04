@@ -81,10 +81,11 @@ iOS 代码未改动。
    有一致性检查）。
 2. 编辑 [`proxybridge.json`](proxybridge.json)，填入 `X.Y.Z` 和对应 Release 地址。
 3. 提交并推送 `master`，然后推送 tag（如 `git tag vX.Y.Z && git push origin vX.Y.Z`）；
-   **Release** 工作流会自动构建 Windows、Linux（x64/arm64），如果仓库配置了 macOS 签名
-   secrets 还会构建 macOS，并创建/更新 GitHub Release，附带每个文件的 `.sha256` 和
-   `SHA256SUMS.txt`。也可以在 Actions 里手动运行 **Release** 并填入已有 tag（用于重跑）。
-   没有 macOS secrets 时 macOS 构建会跳过，不影响 Windows/Linux 发布。
+   **Release** 工作流会自动构建 Windows 和 Linux（x64/arm64），并创建/更新 GitHub Release，
+   附带每个文件的 `.sha256` 和 `SHA256SUMS.txt`。也可以在 Actions 里手动运行 **Release**
+   并填入已有 tag（用于重跑）。
+   macOS 需要 Apple 签名/公证 secrets；本 fork 没有配置，因此不发布未签名的 macOS 包
+   （`Build macOS` 工作流在缺 secrets 时会跳过签名构建）。
 4. 确认 `proxybridge.json` 已提交并推送（Windows 更新 feed）：
    ```json
    {

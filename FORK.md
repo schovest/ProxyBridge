@@ -46,6 +46,9 @@ fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装
   官方安装包。只有你更新这个文件后，fork 才会提示更新。
 - 更新器已允许 HTTP 重定向，因此 `download` 可以直接填 GitHub Releases 的安装包地址
   （GitHub 会 302 到 `objects.githubusercontent.com`）。
+- Linux / macOS 代码未改动，它们的更新检查仍指向上游 feed；本 fork 的 Windows 构建不受
+  官方更新器影响。如果以后也要分发 fork 的 Linux/macOS 版本，需要给 `proxybridge.json`
+  增加对应平台的 section 并同步修改这两个平台的 feed 地址。
 
 发布 fork 新版本时：
 

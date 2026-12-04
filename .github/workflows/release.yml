@@ -2,7 +2,8 @@ name: Release
 
 # Normal release flow: push a vX.Y.Z tag (or run this workflow manually for an existing tag).
 # Builds Windows and Linux (x64 + arm64), then creates or updates the GitHub Release with
-# all assets and SHA-256 checksums.
+# all assets and SHA-256 checksums. macOS is not built here: it needs Apple signing and
+# notarization secrets and is published separately when those are configured.
 on:
   push:
     tags:
@@ -25,7 +26,6 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       sha: ${{ steps.meta.outputs.sha }}
-      macos: ${{ steps.meta.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,20 +35,6 @@ jobs:
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
-          MACOS_APP_XCCONFIG: ${{ secrets.MACOS_APP_XCCONFIG }}
-          MACOS_EXT_XCCONFIG: ${{ secrets.MACOS_EXT_XCCONFIG }}
-          MACOS_APP_PROVISION_PROFILE: ${{ secrets.MACOS_APP_PROVISION_PROFILE }}
-          MACOS_EXT_PROVISION_PROFILE: ${{ secrets.MACOS_EXT_PROVISION_PROFILE }}
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_INSTALLER_CERTIFICATE: ${{ secrets.MACOS_INSTALLER_CERTIFICATE }}
-          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
-          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          PKG_ENV: ${{ secrets.PKG_ENV }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
@@ -57,21 +43,10 @@ jobs:
             exit 1
           fi
           sha=$(git rev-list -n1 "$tag")
-          macos=false
-          if [ -n "$MACOS_APP_XCCONFIG" ] && [ -n "$MACOS_EXT_XCCONFIG" ] \
-             && [ -n "$MACOS_APP_PROVISION_PROFILE" ] && [ -n "$MACOS_EXT_PROVISION_PROFILE" ] \
-             && [ -n "$MACOS_CERTIFICATE" ] && [ -n "$MACOS_CERTIFICATE_PASSWORD" ] \
-             && [ -n "$MACOS_INSTALLER_CERTIFICATE" ] && [ -n "$MACOS_INSTALLER_CERTIFICATE_PASSWORD" ] \
-             && [ -n "$MACOS_KEYCHAIN_PASSWORD" ] && [ -n "$MACOS_SIGNING_IDENTITY" ] \
-             && [ -n "$PKG_ENV" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] \
-             && [ -n "$APPLE_TEAM_ID" ]; then
-            macos=true
-          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
-          echo "Release $tag from $sha; macOS: $macos"
+          echo "Release $tag from $sha"
 
   windows:
     needs: preflight
@@ -88,22 +63,13 @@ jobs:
       release: true
     secrets: inherit
 
-  macos:
-    needs: preflight
-    if: needs.preflight.outputs.macos == 'true'
-    uses: ./.github/workflows/build-mac.yml
-    with:
-      ref: ${{ needs.preflight.outputs.sha }}
-    secrets: inherit
-
   publish:
-    needs: [preflight, windows, linux, macos]
+    needs: [preflight, windows, linux]
     if: |
       always() &&
       needs.preflight.result == 'success' &&
       needs.windows.result == 'success' &&
-      needs.linux.result == 'success' &&
-      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+      needs.linux.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,20 +92,9 @@ jobs:
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'ProxyBridge-Linux-arm64-Build-*' --dir dist/linux-arm64
           find dist -maxdepth 3 -type f -printf '%p %s bytes\n'
 
-      - name: Download the macOS installer
-        if: needs.macos.result == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist/macos
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'ProxyBridge-macOS-Installer' --dir dist/macos
-
       - name: Assemble release assets
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
-          MACOS: ${{ needs.macos.result }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
@@ -154,12 +109,6 @@ jobs:
           arm_root=$(find dist/linux-arm64 -type f -name 'ProxyBridge' -printf '%h\n' | head -n 1)
           test -n "$arm_root"
           tar -czf "release-assets/ProxyBridge-Linux-arm64-v${VERSION}.tar.gz" -C "$arm_root" .
-
-          if [ "$MACOS" = "success" ]; then
-            pkg=$(find dist/macos -type f -name '*.pkg' | head -n 1)
-            test -n "$pkg"
-            cp "$pkg" release-assets/
-          fi
 
           cd release-assets
           for f in *; do

@@ -124,7 +124,7 @@ Section "MainSection" SEC01
 
   ; Service mode: ProxyBridgeSvc loads %ProgramData%\ProxyBridge\service.pbprofile at boot.
   ; That file contains proxy credentials, so only SYSTEM and Administrators may access it.
-  ; NSIS has no $COMMONAPPDATA constant; "$APPDATA" with the all-users shell context is
+  ; NSIS has no common-AppData constant; "$APPDATA" with the all-users shell context is
   ; C:\ProgramData (the same folder as %ProgramData%).
   SetShellVarContext all
   CreateDirectory "$APPDATA\ProxyBridge"

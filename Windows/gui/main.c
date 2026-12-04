@@ -131,7 +131,8 @@ static PBProfile g_profile;
 static wchar_t   g_activeProfile[PB_NAME_MAX] = L"Default";
 static BOOL      g_trafficLog = TRUE, g_closeToTray = TRUE;
 static BOOL      g_proxyEnabled = TRUE;   // main switch; not saved: ProxyBridge always starts enabled
-static BOOL      g_startup = FALSE;   // "Run at Startup" (schtasks logon task)
+static BOOL      g_startup = FALSE;   // "Run at Startup" (Task Scheduler logon task really exists)
+static BOOL      g_startMin = FALSE;  // "Start Minimized at Boot" (task starts us in the tray)
 static BOOL      g_logEvery = FALSE;   // log every new connection (no de-duplication); saved per profile
 static BOOL      g_autoClear = TRUE;  // auto-clear logs past a line threshold to save memory
 #define AUTO_CLEAR_LINES 500
@@ -388,6 +389,7 @@ static void BuildMainMenu(HWND hwnd)
     AppendMenuW(settings, MF_STRING, IDM_SET_TRAFFICLOG,  T(S_M_TRAFFIC));
     AppendMenuW(settings, MF_STRING, IDM_SET_CLOSETOTRAY, T(S_M_TRAY));
     AppendMenuW(settings, MF_STRING, IDM_SET_STARTUP,     T(S_M_STARTUP));
+    AppendMenuW(settings, MF_STRING, IDM_SET_STARTMIN,    T(S_M_STARTMIN));
     AppendMenuW(settings, MF_STRING, IDM_SET_AUTOCLEAR,   T(S_M_AUTOCLEAR));
     AppendMenuW(settings, MF_STRING, IDM_SET_LOGALL,      T(S_M_LOGALL));
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
@@ -590,6 +592,7 @@ static void SyncMenuChecks(HWND hwnd)
     CheckMenuItem(m, IDM_SET_TRAFFICLOG,  MF_BYCOMMAND | (g_trafficLog ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_CLOSETOTRAY, MF_BYCOMMAND | (g_closeToTray? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_STARTUP,     MF_BYCOMMAND | (g_startup    ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(m, IDM_SET_STARTMIN,    MF_BYCOMMAND | (g_startMin   ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_AUTOCLEAR,   MF_BYCOMMAND | (g_autoClear  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_LOGALL,      MF_BYCOMMAND | (g_logEvery   ? MF_CHECKED : MF_UNCHECKED));
     int zh = (_wcsicmp(g_profile.language, L"zh") == 0);
@@ -946,8 +949,26 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_closeToTray = !g_closeToTray; g_profile.closeToTray = g_closeToTray;
             SaveActive(); SyncMenuChecks(hwnd); return 0;
         case IDM_SET_STARTUP:
-            g_startup = !g_startup; StartupSet(g_startup);
-            g_startup = StartupIsEnabled();   // reflect the real state
+            if (g_startup)
+            {
+                StartupDeleteTask();
+                g_startup = StartupIsEnabled();            // reflect what Task Scheduler really has
+                PB_SetStartWithWindows(g_startup);
+                if (g_startup) MessageBoxW(hwnd, T(S_ERR_STARTUP), APP_TITLE, MB_OK | MB_ICONERROR);
+            }
+            else if (StartupCreateTask())
+            {
+                g_startup = TRUE;
+                PB_SetStartWithWindows(TRUE);
+            }
+            else
+            {
+                MessageBoxW(hwnd, T(S_ERR_STARTUP), APP_TITLE, MB_OK | MB_ICONERROR);
+            }
+            SyncMenuChecks(hwnd); return 0;
+        case IDM_SET_STARTMIN:
+            g_startMin = !g_startMin;
+            PB_SetStartMinimized(g_startMin);
             SyncMenuChecks(hwnd); return 0;
         case IDM_SET_LOGALL:
             g_logEvery = !g_logEvery; g_profile.logEveryConnection = g_logEvery;
@@ -1145,7 +1166,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
 {
     (void)hPrev;
     g_hInst = hInst;
-    BOOL startMinimized = (cmd && wcsstr(cmd, L"--minimized") != NULL);
+    // The logon task passes --startup; the old Run-key entry and manual launches may pass
+    // --minimized. "Start Minimized at Boot" decides whether the task start is hidden.
+    BOOL startupLaunch = (cmd && wcsstr(cmd, L"--startup") != NULL);
+    BOOL forceMinimized = (cmd && wcsstr(cmd, L"--minimized") != NULL);
+    BOOL startMinimized = FALSE;
 
     {
         HDC sdc = GetDC(NULL);
@@ -1161,21 +1186,34 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     g_closeToTray = g_profile.closeToTray;
     g_zoom        = g_profile.fontZoom;
     g_lang        = (_wcsicmp(g_profile.language, L"zh") == 0) ? 1 : 0;
+    g_startMin    = PB_GetStartMinimized() != 0;
 
     // Refuse to start if another GUI or the CLI is already running - they'd both drive the
     // same engine (the service accepts one client at a time) and the same relay ports.
+    // A logon-task start exits silently: the already-running copy is the one to keep.
     if (AnotherInstanceRunning())
     {
-        MessageBoxW(NULL, T(S_ERR_RUNNING), APP_TITLE, MB_OK | MB_ICONWARNING);
+        if (!startupLaunch) MessageBoxW(NULL, T(S_ERR_RUNNING), APP_TITLE, MB_OK | MB_ICONWARNING);
         return 0;
     }
 
     if (!ConnectEngine())
         return 1;
 
+    // Keep the Task Scheduler entry in sync with the saved preference and with this executable's
+    // path. An old HKCU Run entry pointing at this copy is migrated to a task and removed.
+    BOOL wantStartup = PB_GetStartWithWindows() != 0;
+    if (StartupMigrateLegacyRun())
+    {
+        wantStartup = TRUE;
+        g_startMin = PB_GetStartMinimized() != 0;   // the migration may have enabled it
+    }
+    BOOL startupTaskError = wantStartup && !StartupEnsureTask();
+    g_startup = StartupIsEnabled();
+    startMinimized = forceMinimized || (startupLaunch && g_startMin);
+
     g_autoClear   = g_profile.autoClearLogs;
     g_logEvery    = g_profile.logEveryConnection != 0;
-    g_startup     = StartupIsEnabled();
     ApplyFilterSnapshot();
 
     CreateDarkBrushes();   // needed for the window class background below
@@ -1241,8 +1279,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     g_started = g_api.Start();
     if (g_started) { ApplyRules(); LogStoreAdd(&g_actStore, T(S_STARTED)); }
     else LogStoreAdd(&g_actStore, T(S_STARTFAIL));
+    if (startupTaskError)
+    {
+        wchar_t line[512];
+        _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"%s\r\n", T(S_ERR_STARTUP));
+        LogStoreAdd(&g_actStore, line);
+    }
 
-    if (startMinimized) ShowWindow(g_hMain, SW_HIDE);   // launched by the logon task
+    if (startMinimized) ShowWindow(g_hMain, SW_HIDE);   // start in the notification area
     else { ShowWindow(g_hMain, show); UpdateWindow(g_hMain); }
 
     // Silent update check on startup (opt-out via the notification's "Don't Ask Again").

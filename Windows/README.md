@@ -14,6 +14,7 @@ Universal proxy client for Windows applications - route any application through 
     - [GUI Application](#gui-application)
       - [Proxy Settings](#proxy-settings)
       - [Multiple Proxy Configurations](#multiple-proxy-configurations)
+      - [Start with Windows (Task Scheduler)](#start-with-windows-task-scheduler)
       - [Process Rules](#process-rules)
       - [Exporting and Importing Rules](#exporting-and-importing-rules)
       - [Activity Monitoring](#activity-monitoring)
@@ -87,6 +88,34 @@ ProxyBridge supports multiple proxy server configurations simultaneously. Each p
 - Route `chrome.exe` through a SOCKS5 proxy and `curl.exe` through an HTTP proxy simultaneously
 - Test against multiple proxy endpoints without restarting
 - Assign latency-sensitive apps to a local proxy and others to a remote one
+
+#### Start with Windows (Task Scheduler)
+
+**Settings → Run at Startup** registers a per-user Windows Task Scheduler task named
+`ProxyBridge`. It is not an `HKCU\...\Run` value, so its behavior is explicit and visible in
+Task Scheduler:
+
+- **Trigger:** At log on of the user who enabled the option. The app needs a desktop for its
+  window and notification-area icon, so a boot trigger (session 0, no UI) is not used.
+- **Stop the task if it runs longer than:** off (`ExecutionTimeLimit` = `PT0S`), so the task
+  may run indefinitely and is never stopped just for running too long.
+- **Start the task only if the computer is on AC power:** off, and **Stop if the computer
+  switches to battery power:** off. The app starts and keeps running on AC or battery power.
+- **Run task as soon as possible after a scheduled start is missed** is on, **if the task is
+  already running: do not start a new instance**, and it restarts after a failure (3 attempts,
+  one minute apart).
+- **Run with the user's normal rights** (`LeastPrivilege`); the privileged engine stays in the
+  `ProxyBridgeSvc` service.
+
+**Settings → Start Minimized at Boot** (`开机时最小化`) makes the logon start hide the main
+window and only show the notification-area icon. When it is off, the task opens the main
+window normally.
+
+The task is opt-in. Turning **Run at Startup** off deletes it. The app also repairs the task
+if it is missing or points at an old install location. An old `HKCU\...\Run` entry is migrated
+to a task and removed; if it used the old `--minimized` argument, **Start Minimized at Boot**
+is turned on so the upgrade keeps starting in the tray. On a multi-user computer the task name
+is shared, so the user who enabled it last owns the task.
 
 #### Process Rules
 

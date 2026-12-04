@@ -202,6 +202,14 @@ if ($runStatic) {
     $badAt = -1; for ($i = 0; $i -lt [Math]::Min($enumNames.Count, $tableNames.Count); $i++) { if ($enumNames[$i] -ne $tableNames[$i]) { $badAt = $i; break } }
     Check ($badAt -lt 0) ("loc.h: the translation table is in the same order as the enum" + $(if ($badAt -ge 0) { " (first difference: enum " + $enumNames[$badAt] + " vs table " + $tableNames[$badAt] + ")" } else { "" }))
 
+    # 3c. the autostart task must keep running: no execution time limit, AC and battery power,
+    #     and a normal-rights per-user interactive logon task
+    $su = Read-Text 'gui\ui\startup.h'
+    Check ($su -match '<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>') 'autostart task: no execution time limit'
+    Check ($su -match '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>') 'autostart task: starts on battery'
+    Check ($su -match '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>') 'autostart task: keeps running on battery'
+    Check ($su -match '<LogonType>InteractiveToken</LogonType>' -and $su -match '<RunLevel>LeastPrivilege</RunLevel>') 'autostart task: per-user interactive logon task'
+
     # 4. wiring: every test source is run by this script, and the workflow runs this script
     $self = [IO.File]::ReadAllText($PSCommandPath)
     foreach ($f in Get-ChildItem $PSScriptRoot -Filter 'test_*.c') { Check ($self.Contains("n='$($f.BaseName)'")) "tests\$($f.Name) is registered in run_tests.ps1" }

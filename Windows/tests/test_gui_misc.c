@@ -3,6 +3,7 @@
 //   - the EN/ZH string table: complete, aligned with its ids, and printf-style placeholders identical in both languages
 //   - connection-log filters (include / exclude, wildcards) and the bounded log store
 //   - UTF-8 <-> UTF-16 conversion helpers
+//   - the Task Scheduler XML behind "Run at Startup" (no task is created by the test)
 // No window of the app is created except one plain EDIT control used by the log store.
 #define wWinMain pb_real_wWinMain
 #include "../gui/main.c"
@@ -73,6 +74,31 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     g_lang = 1; CHECK(T(S_BTN_OK) == g_strings[S_BTN_OK][1]);
     g_lang = 7; CHECK(T(S_BTN_OK) == g_strings[S_BTN_OK][1]);                                    /* any non-zero language = Chinese, never out of range */
     g_lang = 0;
+
+    /* ================= Task Scheduler autostart XML ================= */
+    {
+        wchar_t xml[8192];
+        const wchar_t* exe = L"C:\\Program Files\\A&B Tools\\ProxyBridge.exe";
+        CHECK(StartupBuildTaskXml(xml, ARRAYSIZE(xml), exe, L"S-1-5-21-1-2-3-1001"));
+        CHECK(wcsstr(xml, L"<LogonTrigger>") != NULL);
+        CHECK(wcsstr(xml, L"<UserId>S-1-5-21-1-2-3-1001</UserId>") != NULL);
+        CHECK(wcsstr(xml, L"<LogonType>InteractiveToken</LogonType>") != NULL);
+        CHECK(wcsstr(xml, L"<RunLevel>LeastPrivilege</RunLevel>") != NULL);
+        /* never stop for running too long (the task must be able to run forever) */
+        CHECK(wcsstr(xml, L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") != NULL);
+        /* start and keep running on battery as well as on AC power */
+        CHECK(wcsstr(xml, L"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>") != NULL);
+        CHECK(wcsstr(xml, L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>") != NULL);
+        CHECK(wcsstr(xml, L"<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>") != NULL);
+        CHECK(wcsstr(xml, L"<Arguments>--startup</Arguments>") != NULL);
+        /* the executable path is XML-escaped, and the working directory is its folder */
+        CHECK(wcsstr(xml, L"<Command>C:\\Program Files\\A&amp;B Tools\\ProxyBridge.exe</Command>") != NULL);
+        CHECK(wcsstr(xml, L"<WorkingDirectory>C:\\Program Files\\A&amp;B Tools</WorkingDirectory>") != NULL);
+        CHECK(wcsstr(xml, L"&amp;amp;") == NULL);                                                /* not double-escaped */
+        CHECK(!StartupBuildTaskXml(xml, 64, exe, L"S-1-5-21-1-2-3-1001"));                       /* too small: fails cleanly */
+        CHECK(!StartupBuildTaskXml(xml, ARRAYSIZE(xml), L"", L"S-1-5-21-1-2-3-1001"));           /* no executable */
+        CHECK(!StartupBuildTaskXml(xml, ARRAYSIZE(xml), L"C:\\ProxyBridge.exe", L""));           /* no user */
+    }
 
     /* ================= connection-log filters ================= */
     CHECK(ContainsCI(L"Chrome.EXE", L"chrome") && !ContainsCI(L"firefox", L"chrome") && ContainsCI(L"abc", L""));

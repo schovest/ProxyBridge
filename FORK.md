@@ -1,0 +1,125 @@
+# ProxyBridge Fork — Windows 任务计划开机自启
+
+本仓库是 [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的
+fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装器、测试和文档；引擎、
+服务、CLI、macOS / Linux / Android / iOS 代码未改动。
+
+## 本 fork 增加了什么
+
+1. **开机自启改为 Windows 任务计划程序任务**
+   - 任务名：`ProxyBridge`（任务计划程序库根目录，当前用户）
+   - 触发方式：**当前用户登录时**（不是 `HKCU\...\Run`）
+   - 使用当前用户的 SID 触发，普通用户权限运行（`LeastPrivilege`），不需要 UAC；
+     抓包引擎仍由 `ProxyBridgeSvc` 服务以 SYSTEM 权限运行
+   - 旧版本写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyBridge`
+     值会在应用启动时自动迁移为任务并删除，避免重复启动；旧命令带 `--minimized` 时
+     会一并勾选“开机时最小化”，保持原来的启动行为
+
+2. **新增选项：开机时最小化**
+   - 菜单位置：**设置 → 开机时最小化**（英文：`Start Minimized at Boot`）
+   - 勾选后，登录任务启动时主窗口隐藏，只显示托盘图标；不勾选则正常显示主窗口
+   - 与“开机时运行”一起保存在
+     `%APPDATA%\ProxyBridge\settings.json`（`StartWithWindows` / `StartMinimized`）
+
+3. **任务计划配置满足“一直运行”的要求**
+   - `ExecutionTimeLimit = PT0S`：关闭“如果任务运行时间超过以下时间，停止任务”，
+     不会运行超过 X 天后被计划程序终止
+   - `DisallowStartIfOnBatteries = false`、`StopIfGoingOnBatteries = false`：
+     无论交流电还是电池供电都启动，并且切换到电池供电时也不停止
+   - `StartWhenAvailable = true`：错过计划启动后尽快补启动
+   - `MultipleInstancesPolicy = IgnoreNew`：不会重复启动第二个实例
+   - `RestartOnFailure`：异常退出后每 1 分钟重试，最多 3 次
+   - 登录触发器延迟 5 秒，避开登录瞬间桌面/托盘尚未就绪的问题
+
+## 使用
+
+1. 构建并在 Windows 上安装（见下文），正常启动 `ProxyBridge.exe`。
+2. **设置 → 开机时运行**：创建任务计划任务。菜单会显示勾选状态。
+3. 如果需要登录后直接收进托盘，再勾选 **设置 → 开机时最小化**。
+4. 关闭“开机时运行”会删除任务、迁移标记和旧 Run 值。
+5. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，应用下次启动会自动重建。
+
+## 任务计划 XML 的关键片段
+
+完整模板见 [`Windows/gui/ui/startup.h`](Windows/gui/ui/startup.h) 中的
+`StartupBuildTaskXml()`。任务通过 `schtasks.exe /Create /XML` 注册。
+
+```xml
+<Triggers>
+  <LogonTrigger>
+    <Enabled>true</Enabled>
+    <UserId>&lt;当前用户 SID&gt;</UserId>
+    <Delay>PT5S</Delay>
+  </LogonTrigger>
+</Triggers>
+<Settings>
+  <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+  <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+  <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+  <StartWhenAvailable>true</StartWhenAvailable>
+  <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
+</Settings>
+<Actions Context="Author">
+  <Exec>
+    <Command>...\ProxyBridge.exe</Command>
+    <Arguments>--startup</Arguments>
+    <WorkingDirectory>...\ProxyBridge</WorkingDirectory>
+  </Exec>
+</Actions>
+```
+
+## 构建
+
+需要 Windows + Visual Studio C++ 工具链、[WinDivert 2.2.2-A](https://reqrypt.org/windivert.html)
+解压到 `C:\WinDivert-2.2.2-A`（或修改 `Windows\compile.ps1` 里的 `$WinDivertPath`）。
+
+```powershell
+cd Windows
+.\compile.ps1 -NoSign
+```
+
+输出在 `Windows\output`。测试（需要桌面会话）：
+
+```powershell
+cd Windows
+.\tests\run_tests.ps1 -WinDivertPath C:\WinDivert-2.2.2-A -SkipUi
+```
+
+本次改动新增/更新的测试：
+
+- `tests/test_gui_misc.c`：直接检查任务 XML 中的 `PT0S`、电池供电设置、转义、
+  `--startup` 参数等（不会真的创建任务）
+- `tests/test_main_ui.c`：检查“开机时最小化”菜单项及 `settings.json` 持久化
+- `tests/run_tests.ps1`：静态检查任务 XML 的关键配置，防止以后误改
+
+## 手动验证任务计划
+
+启用“开机时运行”后，在 PowerShell 中查看：
+
+```powershell
+schtasks /Query /TN "ProxyBridge" /V /FO LIST
+schtasks /Query /TN "ProxyBridge" /XML | more
+```
+
+应确认：
+
+- 触发器：`登录时` / `At log on`
+- “如果任务运行时间超过以下时间，停止任务”：未勾选，XML 中为
+  `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`
+- “只有在计算机使用交流电源时才启动此任务”：未勾选
+- “如果计算机改用电池电源，则停止”：未勾选
+- 操作：`ProxyBridge.exe --startup`
+
+## 注意事项
+
+- **登录触发 vs. 开机触发**：这个程序有 GUI 和托盘图标，必须运行在已登录的用户会话中。
+  真正的“开机（boot）”触发会在 session 0 启动，没有桌面和托盘，所以这里使用当前用户
+  “登录时”触发。效果是登录 Windows 后自动启动。
+- **多用户**：任务名固定为 `ProxyBridge`，同一台电脑上最后一个启用该选项的用户会拥有该
+  任务；每个用户的 `settings.json` 和配置是独立的。
+- **官方更新器**：`帮助 → 检查更新` 仍然指向上游 InterceptSuite 的发布源。接受官方更新可能
+  覆盖本 fork 的改动；如需保留本 fork，请拒绝更新或在 fork 中修改更新源。
+- 本 fork 未提升应用版本号（仍为 4.3.0），以便与上游源码对比；如果要把安装包分发给
+  别人，建议自行修改版本号（`resource.h`、`app.manifest`、`ProxyBridge.nsi`、CLI/引擎
+  的 `VERSION`、`CONTRIBUTING.md`，`Windows/tests/run_tests.ps1` 有版本一致性检查）。

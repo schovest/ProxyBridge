@@ -72,7 +72,8 @@ Section "MainSection" SEC01
   install_proceed:
 
   ; Stop the engine service first (it holds ProxyBridgeCore.dll / WinDivert64.sys open), then
-  ; remove the legacy elevated logon task older versions created.
+  ; remove the previous "ProxyBridge" autostart task. The app re-creates it on the next launch
+  ; when "Run at Startup" is enabled (the installer's finish page starts the app as the user).
   nsExec::ExecToLog 'sc stop ProxyBridgeSvc'
   Sleep 1500
   nsExec::ExecToLog 'schtasks /Delete /F /TN "ProxyBridge"'
@@ -159,7 +160,10 @@ Section Uninstall
       Sleep 1500
   uninst_proceed:
 
-  ; Remove the engine service, and the legacy "Run at Startup" logon task older versions created.
+  ; Remove the engine service and the shared "ProxyBridge" autostart task (the task lives in
+  ; the root Task Scheduler folder, so this removes it whichever user created it), plus the
+  ; old HKCU Run value and its marker for the account running the uninstaller. Other users'
+  ; settings.json files are left in place.
   nsExec::ExecToLog 'sc stop ProxyBridgeSvc'
   Sleep 1500
   nsExec::ExecToLog 'sc delete ProxyBridgeSvc'
@@ -167,9 +171,9 @@ Section Uninstall
   DeleteRegKey HKLM "SOFTWARE\ProxyBridge\AllowedSids"
   DeleteRegKey /ifempty HKLM "SOFTWARE\ProxyBridge"
   nsExec::ExecToLog 'schtasks /Delete /F /TN "ProxyBridge"'
-  ; The per-user Run entry is removed for the account running the uninstaller; other users'
-  ; entries just point at a missing exe and are harmless.
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ProxyBridge"
+  DeleteRegValue HKCU "Software\ProxyBridge" "StartupTaskExe"
+  DeleteRegKey /ifempty HKCU "Software\ProxyBridge"
 
   ; Stop the WinDivert driver first so WinDivert64.sys isn't held open.
   nsExec::ExecToLog 'sc stop WinDivert'

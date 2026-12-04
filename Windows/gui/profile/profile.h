@@ -89,6 +89,12 @@ void PB_SetActiveProfile(const wchar_t* name);
 BOOL PB_GetCheckUpdates(void);
 void PB_SetCheckUpdates(BOOL enable);
 
+// settings.json - Task Scheduler autostart preference and "start minimized" flag.
+BOOL PB_GetStartWithWindows(void);
+void PB_SetStartWithWindows(BOOL enable);
+BOOL PB_GetStartMinimized(void);
+void PB_SetStartMinimized(BOOL enable);
+
 // *.pbprofile. Load fills defaults if the file is missing/invalid.
 void PB_ProfileDefaults(PBProfile* p, const wchar_t* name);
 void PB_ProfileLoad(const wchar_t* name, PBProfile* p);

@@ -114,7 +114,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     PB_ProfileDefaults(&g_probe, L"x");                                                  /* a profile without the key: off */
     CHECK(g_probe.logEveryConnection == 0);
 
-    /* 6. Live Connections tab */
+    /* 6. Start Minimized at Boot: off by default, toggles and is saved in settings.json.
+       (The real Task Scheduler task is not created by this test.) */
+    CHECK(MenuExists(g_hMain, IDM_SET_STARTMIN));
+    CHECK(!MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == FALSE);
+    SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
+    CHECK(MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == TRUE && PB_GetStartMinimized() == TRUE);
+    SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
+    CHECK(!MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == FALSE && PB_GetStartMinimized() == FALSE);
+
+    /* 7. Live Connections tab */
     g_api.GetFlows = StubGetFlows;
     { TCITEMW ti; wchar_t tx[64]; ti.mask = TCIF_TEXT; ti.pszText = tx; ti.cchTextMax = 64;
       BOOL gi = TabCtrl_GetItem(g_hTab, 2, &ti); CHECK(TabCtrl_GetItemCount(g_hTab) == 3 && gi && !wcscmp(tx, L"Live Connections")); }

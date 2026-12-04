@@ -1,8 +1,8 @@
 # ProxyBridge Fork — Windows 任务计划开机自启
 
 本仓库是 [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的
-fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装器、测试和文档；引擎、
-服务、CLI、macOS / Linux / Android / iOS 代码未改动。
+fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.4.0**。改动集中在 Windows GUI、
+安装器、测试和文档；引擎、服务、CLI、macOS / Linux / Android / iOS 代码未改动。
 
 ## 本 fork 增加了什么
 
@@ -42,8 +42,8 @@ fork，基于上游 `af9f415`（v4.3.0）。改动集中在 Windows GUI、安装
   `https://raw.githubusercontent.com/schovest/ProxyBridge/master/proxybridge.json`
 - Windows CLI 的 `--update` 也改为查询本 fork 的 GitHub Releases API
   （`/repos/schovest/ProxyBridge/releases/latest`），不会下载官方安装包。
-- 当前 feed 的 `version` 是 `4.3.0`、`download` 为空，所以不会提示更新，更不会下载/安装
-  官方安装包。只有你更新这个文件后，fork 才会提示更新。
+- 当前 feed 的 `version` 是 `4.4.0`，`download` 指向本 fork `v4.4.0` Release 的
+  `ProxyBridge-Setup-4.4.0.exe`；没有官方下载地址，官方更新器不会再覆盖本 fork。
 - 更新器已允许 HTTP 重定向，因此 `download` 可以直接填 GitHub Releases 的安装包地址
   （GitHub 会 302 到 `objects.githubusercontent.com`）。
 - Linux / macOS 代码未改动，它们的更新检查仍指向上游 feed；本 fork 的 Windows 构建不受
@@ -159,8 +159,9 @@ schtasks /Query /TN "ProxyBridge" /XML | more
   “登录时”触发。效果是登录 Windows 后自动启动。
 - **多用户**：任务名固定为 `ProxyBridge`，同一台电脑上最后一个启用该选项的用户会拥有该
   任务；每个用户的 `settings.json` 和配置是独立的。
-- **官方更新器**：`帮助 → 检查更新` 仍然指向上游 InterceptSuite 的发布源。接受官方更新可能
-  覆盖本 fork 的改动；如需保留本 fork，请拒绝更新或在 fork 中修改更新源。
-- 本 fork 未提升应用版本号（仍为 4.3.0），以便与上游源码对比；如果要把安装包分发给
-  别人，建议自行修改版本号（`resource.h`、`app.manifest`、`ProxyBridge.nsi`、CLI/引擎
-  的 `VERSION`、`CONTRIBUTING.md`，`Windows/tests/run_tests.ps1` 有版本一致性检查）。
+- **更新器**：`帮助 → 检查更新` 已改为读取本 fork 的 `proxybridge.json`，CLI 的
+  `--update` 也查询本 fork 的 Releases，不再提供官方安装包。已经安装的旧版（仍是官方
+  feed）需要手动安装一次本 fork 的 4.4.0 安装包，之后才会走 fork 更新。
+- **版本号**：本 fork 版本为 4.4.0。后续发布请同步修改 `resource.h`、`app.manifest`、
+  `ProxyBridge.nsi`、CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows/tests/run_tests.ps1`
+  有版本一致性检查。

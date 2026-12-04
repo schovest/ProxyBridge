@@ -263,7 +263,7 @@ Cost: DNS from covered processes takes one extra loopback hop (about +90 µs per
 - **Start at Boot** (Settings menu, stored in `settings.json`): the service applies the **active profile** when the machine starts and keeps routing after the window is closed (see [The service and the window](#the-service-and-the-window)). Off (default): the service waits for a window, and routing ends when the last window closes. A window without a service (started as root) writes and enables the unit itself instead (`ProxyBridge --print-unit` prints it).
 - **Check for Updates on Startup** (Settings menu, on by default, stored in `settings.json`): asks the update feed in the background when the GUI starts. It stays quiet unless a newer version exists, then offers *Open in Browser*, *Close* or *Don't Check at Startup*. Only an `https` page is ever opened.
 
-## Compared with the Windows app (4.3.0)
+## Compared with the Windows app (4.4.0)
 
 | Feature | Linux |
 |---|---|

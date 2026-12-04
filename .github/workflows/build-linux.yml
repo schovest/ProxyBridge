@@ -23,6 +23,13 @@ on:
       - '.github/workflows/build-linux.yml'
   workflow_dispatch:
 
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to build; defaults to the event/caller SHA'
+        required: false
+        type: string
+
 jobs:
   build:
     name: build (${{ matrix.arch }})
@@ -53,6 +60,8 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      with:
+        ref: ${{ inputs.ref || github.sha }}
 
     - name: Confirm the architecture of this runner
       run: |

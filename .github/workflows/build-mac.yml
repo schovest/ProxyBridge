@@ -18,8 +18,56 @@ on:
       - '.github/workflows/build-mac.yml'
   workflow_dispatch:
 
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to build; defaults to the event/caller SHA'
+        required: false
+        type: string
+
 jobs:
+  preflight:
+    # A fork without the upstream Apple signing/notarization secrets cannot build a usable
+    # macOS package. Detect that here and skip the expensive signed build instead of failing.
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Check macOS signing secrets
+        id: check
+        env:
+          MACOS_APP_XCCONFIG: ${{ secrets.MACOS_APP_XCCONFIG }}
+          MACOS_EXT_XCCONFIG: ${{ secrets.MACOS_EXT_XCCONFIG }}
+          MACOS_APP_PROVISION_PROFILE: ${{ secrets.MACOS_APP_PROVISION_PROFILE }}
+          MACOS_EXT_PROVISION_PROFILE: ${{ secrets.MACOS_EXT_PROVISION_PROFILE }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_INSTALLER_CERTIFICATE: ${{ secrets.MACOS_INSTALLER_CERTIFICATE }}
+          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          PKG_ENV: ${{ secrets.PKG_ENV }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$MACOS_APP_XCCONFIG" ] && [ -n "$MACOS_EXT_XCCONFIG" ] \
+             && [ -n "$MACOS_APP_PROVISION_PROFILE" ] && [ -n "$MACOS_EXT_PROVISION_PROFILE" ] \
+             && [ -n "$MACOS_CERTIFICATE" ] && [ -n "$MACOS_CERTIFICATE_PASSWORD" ] \
+             && [ -n "$MACOS_INSTALLER_CERTIFICATE" ] && [ -n "$MACOS_INSTALLER_CERTIFICATE_PASSWORD" ] \
+             && [ -n "$MACOS_KEYCHAIN_PASSWORD" ] && [ -n "$MACOS_SIGNING_IDENTITY" ] \
+             && [ -n "$PKG_ENV" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] \
+             && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "macOS signing secrets are configured"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "macOS signing secrets are not configured; skipping the signed build"
+          fi
+
   build:
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
     runs-on: macos-latest
     permissions:
       contents: read
@@ -28,6 +76,8 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      with:
+        ref: ${{ inputs.ref || github.sha }}
     
     - name: Set up Xcode
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1

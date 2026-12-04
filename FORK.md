@@ -76,14 +76,16 @@ iOS 代码未改动。
 
 发布 fork 新版本时：
 
-1. 修改版本号（`Windows\gui\res\resource.h`、`app.manifest`、`ProxyBridge.nsi`、
-   CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows\tests\run_tests.ps1` 有一致性检查）。
-2. 在 Windows 上构建 `ProxyBridge-Setup-X.Y.Z.exe`（或推送后让 `Build Windows` 工作流构建）。
-3. 发布 Release：推荐在 Actions 里手动运行 **Publish Windows release**，填入 tag（如
-   `v4.5.0`）和 `Build Windows` 的运行 ID；它会在 GitHub 的运行器上下载构建产物、校验
-   安装包版本并创建 Release。也可以直接推送 `vX.Y.Z` tag，工作流会自动找该提交最近一次
-   成功的 `Build Windows` 并发布。
-4. 编辑 [`proxybridge.json`](proxybridge.json)：
+1. 修改版本号（`Windows\gui\res\resource.h`、`app.manifest`、`app.test.manifest`、
+   `ProxyBridge.nsi`、CLI/引擎的 `VERSION`、`CONTRIBUTING.md`；`Windows\tests\run_tests.ps1`
+   有一致性检查）。
+2. 编辑 [`proxybridge.json`](proxybridge.json)，填入 `X.Y.Z` 和对应 Release 地址。
+3. 提交并推送 `master`，然后推送 tag（如 `git tag vX.Y.Z && git push origin vX.Y.Z`）；
+   **Release** 工作流会自动构建 Windows、Linux（x64/arm64），如果仓库配置了 macOS 签名
+   secrets 还会构建 macOS，并创建/更新 GitHub Release，附带每个文件的 `.sha256` 和
+   `SHA256SUMS.txt`。也可以在 Actions 里手动运行 **Release** 并填入已有 tag（用于重跑）。
+   没有 macOS secrets 时 macOS 构建会跳过，不影响 Windows/Linux 发布。
+4. 确认 `proxybridge.json` 已提交并推送（Windows 更新 feed）：
    ```json
    {
      "windows": {
@@ -94,7 +96,7 @@ iOS 代码未改动。
      }
    }
    ```
-5. 提交并推送 `master`。`download` 留空可临时关闭更新提示。
+   `download` 留空可临时关闭更新提示。
 
 > 如果 fork 的默认分支不叫 `master`，记得同步修改
 > `Windows/gui/ui/update.h` 里的 `UPD_FEED_URL`。

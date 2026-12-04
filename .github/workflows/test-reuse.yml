@@ -3,8 +3,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   w:
-    uses: ./.github/workflows/test-callee.yml
+    uses: ./.github/workflows/build-windows.yml
     with:
       ref: master

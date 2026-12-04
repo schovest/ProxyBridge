@@ -29,6 +29,11 @@ on:
         description: 'Git ref to build; defaults to the event/caller SHA'
         required: false
         type: string
+      release:
+        description: 'Release build: skip the long coverage report'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -295,7 +300,9 @@ jobs:
       shell: bash
 
     - name: Coverage report
-      # Measures the whole suite; reported, never gating the build.
+      # Measures the whole suite; reported, never gating the build. A release build skips it
+      # because the release job only needs the binaries and should not wait up to 40 minutes.
+      if: ${{ !inputs.release }}
       continue-on-error: true
       timeout-minutes: 40
       run: |

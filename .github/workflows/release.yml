@@ -84,6 +84,7 @@ jobs:
     uses: ./.github/workflows/build-linux.yml
     with:
       ref: ${{ needs.preflight.outputs.sha }}
+      release: true
     secrets: inherit
 
   macos:

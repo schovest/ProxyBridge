@@ -133,6 +133,10 @@ function Get-Flows {
 function Conn-Text([string]$proc) { (@($script:driver.Events() | Where-Object { $_ -match "^EVT`tCONN`t[^`t]*$([regex]::Escape($proc))`t" }) -join ' | ') -replace "`t", ' ' }
 function Conn-Events([string]$proc) { @($script:driver.Events() | Where-Object { $_ -match "^EVT`tCONN`t[^`t]*$([regex]::Escape($proc))`t" }).Count }
 function Probe([string]$exe = $svcClient) { ((& $exe --probe 2>&1 | Out-String).Trim() -split "`n")[0].Trim() }
+# Is the per-user "ProxyBridge" client logon task registered? Decided by schtasks' exit code, never its (localized) output.
+function Test-LogonTask {
+    try { & schtasks.exe /Query /TN 'ProxyBridge' 2>$null | Out-Null; return ($LASTEXITCODE -eq 0) } catch { return $false }
+}
 
 function Via-Open([string]$label, [string]$client, [string]$url = 'http://example.com/') {
     $before = Count $logOpen '[CONNECT]'
@@ -408,6 +412,15 @@ try {
     }
 
     Write-Host "`n=== service mode survives the GUI closing" -ForegroundColor Cyan
+    # The client start-at-logon task is independent of service auto-start: ask for it in settings.json, open the
+    # GUI while service auto-start is on, and check that the GUI creates the "ProxyBridge" logon task and that it
+    # survives the GUI exiting (older builds deleted the task as soon as service mode was detected).
+    $settingsPath = Join-Path $appData 'ProxyBridge\settings.json'
+    $settings = Get-Content $settingsPath -Raw | ConvertFrom-Json
+    $settings.StartWithWindows = $true
+    ($settings | ConvertTo-Json) | Set-Content -Path $settingsPath -Encoding UTF8
+    try { & schtasks.exe /Delete /F /TN 'ProxyBridge' 2>$null | Out-Null } catch { }
+    Check 'No client logon task exists before the service-mode GUI starts' (-not (Test-LogonTask))
     $oldAppData = $env:APPDATA; $env:APPDATA = $appData
     try { $gui = Start-Process -FilePath (Join-Path $inst 'ProxyBridge.exe') -PassThru } finally { $env:APPDATA = $oldAppData }
     $win = $false
@@ -415,12 +428,18 @@ try {
     Check 'The GUI opens while service mode is on' ($win -and -not $gui.HasExited) "window title '$($gui.MainWindowTitle)'"
     if ($win) {
         Start-Sleep -Seconds 5
+        Check 'Service auto-start: the GUI creates the client logon task' (Test-LogonTask)
         Check 'The GUI connected to the service (BUSY for others)' ((Probe) -match 'BUSY')
         Via-Open 'The GUI profile is applied in service mode' $exe.gui
         Stop-Process -Id $gui.Id -Force
         Start-Sleep -Seconds 8
+        Check 'Service auto-start: the client logon task survives the GUI closing' (Test-LogonTask)
         Check 'The service is still running after the GUI was killed' ((Get-Service ProxyBridgeSvc).Status -eq 'Running')
         Via-Open 'Service mode keeps proxying after the GUI was killed' $exe.gui
+        # The CLI must keep the independent client logon task too (--service-install used to delete it).
+        $ci2 = (& $cli --service-install $profilePath 2>&1 | Out-String)
+        $ci2Code = $LASTEXITCODE
+        Check 'CLI --service-install keeps the client logon task' ($ci2Code -eq 0 -and (Test-LogonTask)) $ci2
     }
 }
 catch {
@@ -428,6 +447,7 @@ catch {
     Check 'The service test ran to the end' $false $_.Exception.Message
 }
 finally {
+    try { & schtasks.exe /Delete /F /TN 'ProxyBridge' 2>$null | Out-Null } catch { }
     foreach ($p in $procs) { try { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } } catch { } }
     if ($driver) { $driver.Kill() }
     if ($gui) { try { if (-not $gui.HasExited) { Stop-Process -Id $gui.Id -Force } } catch { } }

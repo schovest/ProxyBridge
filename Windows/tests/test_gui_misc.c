@@ -3,7 +3,7 @@
 //   - the EN/ZH string table: complete, aligned with its ids, and printf-style placeholders identical in both languages
 //   - connection-log filters (include / exclude, wildcards) and the bounded log store
 //   - UTF-8 <-> UTF-16 conversion helpers
-//   - the Task Scheduler XML behind "Run at Startup" (no task is created by the test)
+//   - the Task Scheduler XML behind "Start Client at Logon" (no task is created by the test)
 // No window of the app is created except one plain EDIT control used by the log store.
 #define wWinMain pb_real_wWinMain
 #include "../gui/main.c"

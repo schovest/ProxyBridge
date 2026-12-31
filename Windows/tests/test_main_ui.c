@@ -114,7 +114,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     PB_ProfileDefaults(&g_probe, L"x");                                                  /* a profile without the key: off */
     CHECK(g_probe.logEveryConnection == 0);
 
-    /* 6. Start Minimized at Boot: off by default, toggles and is saved in settings.json.
+    /* 6. Start Client Minimized at Logon: off by default, toggles and is saved in settings.json.
        (The real Task Scheduler task is not created by this test.) */
     CHECK(MenuExists(g_hMain, IDM_SET_STARTMIN));
     CHECK(!MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == FALSE);
@@ -123,12 +123,50 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
     CHECK(!MenuChecked(g_hMain, IDM_SET_STARTMIN) && g_startMin == FALSE && PB_GetStartMinimized() == FALSE);
 
-    /* 6b. Service mode: present, off by default, and unavailable in the stand-alone test
-       (g_usingService is false), while the logon-task options stay enabled. */
+    /* 6b. Service Auto-start in the stand-alone test (g_usingService is false): present, off by
+       default and unavailable; the client logon-start options are enabled. */
     CHECK(MenuExists(g_hMain, IDM_SET_SERVICEMODE));
     CHECK(!MenuChecked(g_hMain, IDM_SET_SERVICEMODE));
     CHECK((GetMenuState(GetMenu(g_hMain), IDM_SET_SERVICEMODE, MF_BYCOMMAND) & MF_GRAYED) != 0);
-    CHECK((GetMenuState(GetMenu(g_hMain), IDM_SET_STARTUP, MF_BYCOMMAND) & MF_GRAYED) == 0);
+    CHECK(MenuExists(g_hMain, IDM_SET_STARTUP) && (GetMenuState(GetMenu(g_hMain), IDM_SET_STARTUP, MF_BYCOMMAND) & MF_GRAYED) == 0);
+    CHECK(MenuExists(g_hMain, IDM_SET_STARTMIN) && (GetMenuState(GetMenu(g_hMain), IDM_SET_STARTMIN, MF_BYCOMMAND) & MF_GRAYED) == 0);
+
+    /* 6c. Service Auto-start on (as if connected to ProxyBridgeSvc with the boot snapshot, which
+       this test does not do): the service owns the engine at boot, but the client logon-start
+       options are independent: Start Client at Logon and Start Client Minimized at Logon stay
+       enabled and usable while Service Auto-start itself is enabled and checked. */
+    g_usingService = TRUE;
+    g_serviceMode = TRUE;
+    g_startup = FALSE;
+    SyncMenuChecks(g_hMain);
+    CHECK(MenuExists(g_hMain, IDM_SET_STARTUP) && (GetMenuState(GetMenu(g_hMain), IDM_SET_STARTUP, MF_BYCOMMAND) & MF_GRAYED) == 0);
+    CHECK(MenuExists(g_hMain, IDM_SET_STARTMIN) && (GetMenuState(GetMenu(g_hMain), IDM_SET_STARTMIN, MF_BYCOMMAND) & MF_GRAYED) == 0);
+    CHECK((GetMenuState(GetMenu(g_hMain), IDM_SET_SERVICEMODE, MF_BYCOMMAND) & MF_GRAYED) == 0);
+    CHECK(MenuChecked(g_hMain, IDM_SET_SERVICEMODE));
+    CHECK(!MenuChecked(g_hMain, IDM_SET_STARTUP) && !MenuChecked(g_hMain, IDM_SET_STARTMIN));
+
+    /* the client "start minimized" switch still toggles and is saved while service auto-start is on
+       (this handler only writes settings.json, no Task Scheduler side effects) */
+    SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
+    CHECK(g_startMin == TRUE && PB_GetStartMinimized() == TRUE && MenuChecked(g_hMain, IDM_SET_STARTMIN));
+    SendMessageW(g_hMain, WM_COMMAND, MAKEWPARAM(IDM_SET_STARTMIN, 0), 0);
+    CHECK(g_startMin == FALSE && PB_GetStartMinimized() == FALSE && !MenuChecked(g_hMain, IDM_SET_STARTMIN));
+
+    /* the client logon-task check mark follows what Task Scheduler reports (g_startup), not service
+       mode. StartupIsEnabled() only queries the task; on a machine without it the check is simply
+       false, and the item is still enabled (asserted above). The "start at logon" handler itself is
+       not invoked here because it would create/delete the real task. */
+    g_startup = StartupIsEnabled();
+    SyncMenuChecks(g_hMain);
+    CHECK(MenuChecked(g_hMain, IDM_SET_STARTUP) == (g_startup != FALSE));
+    CHECK(MenuChecked(g_hMain, IDM_SET_SERVICEMODE));
+    g_startup = TRUE;
+    SyncMenuChecks(g_hMain);
+    CHECK(MenuChecked(g_hMain, IDM_SET_STARTUP) && MenuChecked(g_hMain, IDM_SET_SERVICEMODE) && !MenuChecked(g_hMain, IDM_SET_STARTMIN));
+    g_startup = FALSE;
+    g_usingService = FALSE;
+    g_serviceMode = FALSE;
+    SyncMenuChecks(g_hMain);
 
     /* 7. Live Connections tab */
     g_api.GetFlows = StubGetFlows;

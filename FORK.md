@@ -1,4 +1,4 @@
-# ProxyBridge Fork — Windows 任务计划开机自启
+# ProxyBridge Fork — Windows 客户端开机自启与服务自启
 
 本仓库是 [InterceptSuite/ProxyBridge](https://github.com/InterceptSuite/ProxyBridge) 的
 fork，基于上游 `af9f415`（v4.3.0），本 fork 版本为 **4.5.0**。改动集中在 Windows GUI、
@@ -7,21 +7,24 @@ iOS 代码未改动。
 
 ## 本 fork 增加了什么
 
-1. **开机自启改为 Windows 任务计划程序任务**
-   - 任务名：`ProxyBridge`（任务计划程序库根目录，当前用户）
+1. **客户端开机自启：Windows 任务计划程序登录任务**
+   - 任务名：`ProxyBridge`（任务计划程序库根目录，当前用户），运行 `ProxyBridge.exe --startup`
    - 触发方式：**当前用户登录时**（不是 `HKCU\...\Run`）
    - 使用当前用户的 SID 触发，任务勾选**“使用最高权限运行”**
      （`RunLevel = HighestAvailable`）；`ProxyBridge.exe` 清单声明
      `requireAdministrator`，手动启动会弹 UAC，登录任务由任务计划直接以提升权限启动
    - 抓包引擎仍由 `ProxyBridgeSvc` 服务以 SYSTEM 权限运行
+   - 菜单：**设置 → 客户端开机自启**（英文：`Start Client at Logon`）；开启时创建/启用上述
+     登录任务，关闭时删除任务。它只控制客户端（GUI）是否在登录后启动，与服务自启相互独立
+     （见第 4 条）
    - 旧版本写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ProxyBridge`
      值会在应用启动时自动迁移为任务并删除，避免重复启动；旧命令带 `--minimized` 时
-     会一并勾选“开机时最小化”，保持原来的启动行为
+     会一并勾选“客户端开机时最小化”，保持原来的启动行为
 
-2. **新增选项：开机时最小化**
-   - 菜单位置：**设置 → 开机时最小化**（英文：`Start Minimized at Boot`）
+2. **新增选项：客户端开机时最小化**
+   - 菜单位置：**设置 → 客户端开机时最小化**（英文：`Start Client Minimized at Logon`）
    - 勾选后，登录任务启动时主窗口隐藏，只显示托盘图标；不勾选则正常显示主窗口
-   - 与“开机时运行”一起保存在
+   - 与“客户端开机自启”一起保存在
      `%APPDATA%\ProxyBridge\settings.json`（`StartWithWindows` / `StartMinimized`）
 
 3. **任务计划配置满足“一直运行”的要求**
@@ -35,25 +38,32 @@ iOS 代码未改动。
    - `RunLevel = HighestAvailable`：任务计划里勾选“使用最高权限运行”
    - 登录触发器延迟 5 秒，避开登录瞬间桌面/托盘尚未就绪的问题
 
-4. **新增 Windows 服务模式：开机即代理，无需登录 GUI**
-   - 菜单位置：**设置 → 服务模式（开机启动）**（英文：`Service Mode (start at boot)`）
+4. **新增 Windows 服务自启：开机即代理，无需登录 GUI**
+   - 菜单位置：**设置 → 服务自启（开机即代理）**（英文：`Service Auto-start (proxy at boot)`）；
+     旧版本叫**服务模式（开机启动）**（`Service Mode (start at boot)`）；此次调整了菜单文案，
+     并将服务自启与客户端自启解耦，`settings.json` 中的内部字段 `ServiceMode` 不变
    - 启用时把当前活动配置快照到
      `%ProgramData%\ProxyBridge\service.pbprofile`；`ProxyBridgeSvc` 在开机时（用户登录
      之前，以 `LocalSystem` 身份）读取快照、加载 WinDivert 引擎并持续代理。关闭 GUI 后引擎
      继续运行，不需要登录、不需要托盘图标
    - 打开 GUI 时会连接服务，重置服务引擎并应用当前配置，同时更新快照；关闭 GUI 后服务会
      从快照重建引擎，避免 GUI 中途崩溃留下半套配置
-   - 服务模式是整机级别的。启用后会删除 `ProxyBridge` 登录任务，**开机时运行**和
-     **开机时最小化**会置灰；关闭服务模式后恢复这两个选项，引擎在 GUI 关闭时停止，可重新
-     勾选登录自启
+   - **服务自启是服务，客户端自启是客户端**：这个开关只控制服务是否在开机时接管引擎、是否
+     保留快照，不会创建或删除 `ProxyBridge` 登录任务，也不会修改 `StartWithWindows` /
+     `StartMinimized`。开启服务自启后，**客户端开机自启**和**客户端开机时最小化**仍然可用、
+     可切换（不再置灰）；关闭服务自启后引擎所有权交回 GUI，GUI 关闭时引擎停止，客户端自启
+     设置保持不变。设置菜单中客户端自启与服务自启分属两组（有分隔线）
+   - 两者可以同时开启：服务从开机起即代理；用户登录后客户端按设置自动启动（可最小化到
+     托盘），连接正在运行的服务、应用当前配置并更新快照；客户端窗口关闭后，服务按快照重建
+     引擎继续代理。只用其中一个也可以
    - 安全性：`%ProgramData%\ProxyBridge` 由安装器创建，ACL 仅允许 `SYSTEM` 和
      `Administrators`（快照中包含代理密码），普通用户不可读。服务运行日志写入
      `%ProgramData%\ProxyBridge\service.log`（没有 GUI 客户端连接时）
    - CLI 增加 `--service-install <profile>`、`--service-start`、`--service-stop`、
-     `--service-status`、`--service-uninstall`；`--service-install` 会复制快照、删除登录
-     任务并重启服务使其立即生效。这些命令需要管理员权限，但不会创建/删除 Windows 服务
-     （服务本身由安装器注册）
-   - 服务模式需要已安装的 `ProxyBridgeSvc`；便携版（未安装服务）不能启用
+     `--service-status`、`--service-uninstall`；`--service-install` 只把 profile 复制到快照并
+     重启服务使其立即生效，不再删除客户端登录任务；这些 `--service-*` 命令都不会创建或删除
+     登录任务，也不会创建或删除 Windows 服务（服务本身由安装器注册）
+   - 服务自启需要已安装的 `ProxyBridgeSvc`；便携版（未安装服务）不能启用
 
 ## 仓库与更新源（避免被官方覆盖）
 
@@ -106,13 +116,16 @@ iOS 代码未改动。
 
 1. 构建并在 Windows 上安装（见下文）。`ProxyBridge.exe` 清单要求管理员权限，手动启动时
    在 UAC 提示中确认。
-2. **设置 → 开机时运行**：创建任务计划任务（勾选“使用最高权限运行”）。菜单会显示勾选状态。
-3. 如果需要登录后直接收进托盘，再勾选 **设置 → 开机时最小化**。
-4. 需要**开机即代理、无需登录 GUI** 时，勾选 **设置 → 服务模式（开机启动）**。这会写入
-   服务模式快照、删除登录任务；关闭 GUI 后服务继续代理。关闭服务模式后恢复登录自启选项。
-5. 关闭“开机时运行”会删除任务、迁移标记和旧 Run 值。
-6. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，应用下次启动会自动重建。
-   服务模式快照在升级时保留，服务启动后继续使用。
+2. **设置 → 客户端开机自启**：创建任务计划任务（勾选“使用最高权限运行”）。菜单会显示勾选
+   状态；关闭后删除任务。它只控制登录后是否启动客户端，不影响服务自启。
+3. 如果需要登录后直接收进托盘，再勾选 **设置 → 客户端开机时最小化**。
+4. 需要**开机即代理、无需登录 GUI** 时，勾选 **设置 → 服务自启（开机即代理）**。这会写入
+   服务快照、让服务在开机时接管引擎；关闭 GUI 后服务继续代理。它不会删除 `ProxyBridge`
+   登录任务，两项客户端自启设置仍可自由勾选；两者可以同时开启（服务开机即代理，客户端
+   登录后启动并连接服务、更新快照）。关闭服务自启后引擎所有权交回 GUI。
+5. 关闭“客户端开机自启”会删除任务、迁移标记和旧 Run 值；服务快照不受影响。
+6. 升级安装会先删除旧任务；如果 `StartWithWindows` 仍为 `true`，客户端下次启动会自动重建。
+   服务快照在升级时保留，服务启动后继续使用。卸载会删除服务、快照和 `ProxyBridge` 登录任务。
 
 ## 任务计划 XML 的关键片段
 
@@ -172,12 +185,19 @@ cd Windows
 
 - `tests/test_gui_misc.c`：直接检查任务 XML 中的 `PT0S`、电池供电设置、转义、
   `--startup` 参数等（不会真的创建任务）
-- `tests/test_main_ui.c`：检查“开机时最小化”菜单项及 `settings.json` 持久化
-- `tests/run_tests.ps1`：静态检查任务 XML 的关键配置，防止以后误改
+- `tests/test_main_ui.c`：检查“客户端开机时最小化”菜单项及 `settings.json` 持久化；验证服务
+  自启开启时“客户端开机自启”和“客户端开机时最小化”两项均保持可用（未置灰），“客户端开机时
+  最小化”仍可切换并写入 `settings.json`，“客户端开机自启”的勾选状态跟随任务计划程序的实际
+  状态（`g_startup`）。测试不会创建/删除真实任务，也不会触发“客户端开机自启”的切换处理
+- `tests/run_tests.ps1`：静态检查任务 XML 的关键配置，防止以后误改；并静态检查服务自启
+  不会删除或置灰客户端自启任务（GUI 与 CLI），包括两种模式下都会同步客户端登录任务
+- `tests/e2e/run_e2e_service.ps1`：在服务自启模式下设置 `StartWithWindows=true` 后启动
+  GUI，验证 GUI 会创建 `ProxyBridge` 客户端登录任务、该任务在 GUI 退出后仍然保留，并且
+  `--service-install` 不会删除它
 
 ## 手动验证任务计划
 
-启用“开机时运行”后，在 PowerShell 中查看：
+启用“客户端开机自启”后，在 PowerShell 中查看：
 
 ```powershell
 schtasks /Query /TN "ProxyBridge" /V /FO LIST
@@ -195,16 +215,40 @@ schtasks /Query /TN "ProxyBridge" /XML | more
 - “如果计算机改用电池电源，则停止”：未勾选
 - 操作：`ProxyBridge.exe --startup`
 
+验证服务自启与客户端自启互不影响：
+
+1. 先勾选**设置 → 客户端开机自启**（需要最小化则同时勾选**客户端开机时最小化**），确认
+   `schtasks /Query /TN "ProxyBridge"` 能看到任务。
+2. 再勾选**设置 → 服务自启（开机即代理）**。确认 `ProxyBridge` 任务仍然存在，
+   `%APPDATA%\ProxyBridge\settings.json` 中的 `StartWithWindows` / `StartMinimized` 未被改动，
+   设置菜单中的“客户端开机自启”和“客户端开机时最小化”仍可勾选/取消。
+3. 注销并重新登录：客户端按设置自动启动（最小化时只显示托盘图标），并能连接已运行的服务；
+   关闭客户端窗口后，服务继续按快照代理。
+4. 关闭服务自启：`ProxyBridge` 任务和两项客户端自启设置保持不变；关闭客户端窗口后引擎停止。
+
 ## 注意事项
 
+- **服务自启 vs. 客户端自启**：两者是独立机制。**服务自启（开机即代理）**只控制服务是否
+  在开机时加载快照并接管引擎；**客户端开机自启**是当前用户的登录任务，只控制登录后是否
+  启动客户端。可以只开其中一个，也可以同时开启；同时开启时服务从开机起代理，客户端登录后
+  连接服务并更新快照。服务自启开关不会移除登录任务，也不会改动客户端自启设置。
 - **登录触发 vs. 开机触发**：这个程序有 GUI 和托盘图标，必须运行在已登录的用户会话中。
   真正的“开机（boot）”触发会在 session 0 启动，没有桌面和托盘，所以这里使用当前用户
-  “登录时”触发。效果是登录 Windows 后自动启动。
+  “登录时”触发。效果是登录 Windows 后自动启动。服务自启（开机即代理）由
+  `ProxyBridgeSvc` 以 `LocalSystem` 在开机时运行，不依赖登录会话。
 - **管理员权限**：`ProxyBridge.exe` 的清单为 `requireAdministrator`，手动启动会弹 UAC；
-  登录任务以 `HighestAvailable` 启动，不再弹 UAC。因此启用“开机时运行”需要使用管理员
+  登录任务以 `HighestAvailable` 启动，不再弹 UAC。因此启用“客户端开机自启”需要使用管理员
   账户（应用本身已提升）。
 - **多用户**：任务名固定为 `ProxyBridge`，同一台电脑上最后一个启用该选项的用户会拥有该
   任务；每个用户的 `settings.json` 和配置是独立的。
+- **菜单命名变更（旧 → 新）**：
+  - `Run at Startup` / “开机时运行” → **设置 → 客户端开机自启**（`Start Client at Logon`）
+  - `Start Minimized at Boot` / “开机时最小化” → **设置 → 客户端开机时最小化**
+    （`Start Client Minimized at Logon`）
+  - `Service Mode (start at boot)` / “服务模式（开机启动）” → **设置 → 服务自启（开机即代理）**
+    （`Service Auto-start (proxy at boot)`）
+  `settings.json` 字段 `StartWithWindows`、`StartMinimized`、`ServiceMode` 不变，升级后原有
+  设置继续生效。
 - **更新器**：`帮助 → 检查更新` 已改为读取本 fork 的 `proxybridge.json`，CLI 的
   `--update` 也查询本 fork 的 Releases，不再提供官方安装包。已经安装的旧版（仍是官方
   feed）需要手动安装一次本 fork 的 4.5.0 安装包，之后才会走 fork 更新。

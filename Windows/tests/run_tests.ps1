@@ -229,6 +229,46 @@ if ($runStatic) {
     Check ($cli -match '/repos/schovest/ProxyBridge/releases/latest') 'CLI update check uses the fork'
     Check ($cli -notmatch 'InterceptSuite/ProxyBridge/releases') 'CLI update check does not use upstream releases'
 
+    # 3e. service auto-start (the ProxyBridgeSvc boot snapshot) is independent of client startup (the
+    #     per-user "ProxyBridge" logon task): service auto-start must never disable, grey out, delete or
+    #     clear the client startup options. Only turning "Start Client at Logon" off may remove the task.
+    #     Chinese labels are matched with \uXXXX escapes so this script stays ASCII (PowerShell 5.1 reads
+    #     BOM-less scripts in the ANSI code page).
+    $gui = Read-Text 'gui\main.c'
+    Check ($gui -notmatch 'if\s*\(\s*g_serviceMode\s*\)\s*return\s+0\s*;') 'client startup handlers are not disabled by service auto-start'
+    Check (-not [regex]::Match($gui, 'EnableMenuItem\s*\([^;]*?IDM_SET_(STARTUP|STARTMIN)\b[^;]*?(g_serviceMode|MF_GRAYED)[^;]*?;').Success) 'client startup menu items are not greyed out by service auto-start'
+    Check ([regex]::Match($gui, 'EnableMenuItem\s*\([^;]*?IDM_SET_SERVICEMODE\b[^;]*?g_usingService[^;]*?MF_GRAYED[^;]*?;').Success) 'service auto-start menu item stays gated on the installed service'
+    $startupCaseM = [regex]::Match($gui, '(?s)case\s+IDM_SET_STARTUP\s*:.*?(?=case\s+IDM_SET_STARTMIN\s*:)')
+    $serviceCaseM = [regex]::Match($gui, '(?s)case\s+IDM_SET_SERVICEMODE\s*:.*?(?=case\s+IDM_SET_STARTUP\s*:)')
+    Check ($startupCaseM.Success -and $serviceCaseM.Success) 'main.c: the client startup and service auto-start menu handlers are found'
+    $taskDeleteCalls = @([regex]::Matches($gui, '(?m)^\s*StartupDeleteTask\s*\(\s*\)\s*;'))
+    Check ($taskDeleteCalls.Count -eq 1 -and $startupCaseM.Success -and $taskDeleteCalls[0].Index -ge $startupCaseM.Index -and $taskDeleteCalls[0].Index -lt ($startupCaseM.Index + $startupCaseM.Length)) 'the client logon task is removed only when turning client startup off'
+    $serviceCase = if ($serviceCaseM.Success) { $serviceCaseM.Value } else { '' }
+    Check ($serviceCase -notmatch 'StartupDeleteTask|PB_SetStartWithWindows|g_startup\s*=') 'service auto-start never deletes the client logon task or clears its settings'
+    $startupClears = @([regex]::Matches($gui, '(?m)PB_SetStartWithWindows\s*\(\s*FALSE\s*\)|^[ \t]*g_startup\s*=\s*FALSE\s*;') | Where-Object { -not $startupCaseM.Success -or $_.Index -lt $startupCaseM.Index -or $_.Index -ge ($startupCaseM.Index + $startupCaseM.Length) })
+    Check ($startupCaseM.Success -and $startupClears.Count -eq 0) 'no client startup setting is cleared outside the client-off handler'
+    $winMain = [regex]::Match($gui, '(?s)int\s+WINAPI\s+wWinMain\s*\(.*').Value
+    $svcBranchAt = [regex]::Match($winMain, 'if\s*\(\s*g_serviceMode\s*\)')
+    $migrateAt = [regex]::Match($winMain, 'StartupMigrateLegacyRun\s*\(\s*\)')
+    $ensureAt = [regex]::Match($winMain, 'StartupEnsureTask\s*\(\s*\)')
+    $isEnabledAt = [regex]::Match($winMain, 'g_startup\s*=\s*StartupIsEnabled\s*\(\s*\)')
+    $beforeSync = if ($svcBranchAt.Success -and $migrateAt.Success -and $migrateAt.Index -gt $svcBranchAt.Index) { $winMain.Substring($svcBranchAt.Index, $migrateAt.Index - $svcBranchAt.Index) } else { 'else' }
+    Check ($winMain -ne '' -and $svcBranchAt.Success -and $migrateAt.Success -and $ensureAt.Success -and $isEnabledAt.Success -and $migrateAt.Index -gt $svcBranchAt.Index -and $ensureAt.Index -gt $migrateAt.Index -and $isEnabledAt.Index -gt $ensureAt.Index -and $beforeSync -notmatch '\belse\b') 'wWinMain syncs the client logon task in both normal and service auto-start modes'
+    Check ($cli -notmatch 'remove_logon_task') 'CLI service commands keep the client logon task'
+    Check ($cli -notmatch 'schtasks') 'CLI never touches Task Scheduler (the client logon task belongs to the GUI)'
+    Check ($loc -notmatch 'The logon task has been removed\.' -and $loc -notmatch '\u767B\u5F55\u81EA\u542F\u4EFB\u52A1\u5DF2\u79FB\u9664\u3002') 'UI no longer says service auto-start removes the client logon task'
+    Check ($loc -notmatch 'Run at Startup' -and $loc -notmatch 'Start Minimized at Boot' -and $loc -notmatch 'Service Mode') 'old startup/service-mode menu labels are gone'
+    $labels = [ordered]@{
+        'Start Client at Logon' = 'Start Client at Logon'
+        'Start Client Minimized at Logon' = 'Start Client Minimized at Logon'
+        'Service Auto-start (proxy at boot)' = 'Service Auto-start \(proxy at boot\)'
+        'client-start ZH' = '\u5BA2\u6237\u7AEF\u5F00\u673A\u81EA\u542F'
+        'client-minimized ZH' = '\u5BA2\u6237\u7AEF\u5F00\u673A\u65F6\u6700\u5C0F\u5316'
+        'service-auto-start ZH' = '\u670D\u52A1\u81EA\u542F\uFF08\u5F00\u673A\u5373\u4EE3\u7406\uFF09'
+    }
+    $missingLabels = @($labels.Keys | Where-Object { $loc -notmatch $labels[$_] })
+    Check ($missingLabels.Count -eq 0) ("UI labels distinguish client startup vs service auto-start" + $(if ($missingLabels.Count) { ' (missing: ' + ($missingLabels -join ', ') + ')' } else { '' }))
+
     # 4. wiring: every test source is run by this script, and the workflow runs this script
     $self = [IO.File]::ReadAllText($PSCommandPath)
     foreach ($f in Get-ChildItem $PSScriptRoot -Filter 'test_*.c') { Check ($self.Contains("n='$($f.BaseName)'")) "tests\$($f.Name) is registered in run_tests.ps1" }

@@ -73,7 +73,7 @@ Section "MainSection" SEC01
 
   ; Stop the engine service first (it holds ProxyBridgeCore.dll / WinDivert64.sys open), then
   ; remove the previous "ProxyBridge" autostart task. The app re-creates it on the next launch
-  ; when "Run at Startup" is enabled (the installer's finish page starts the app as the user).
+  ; when "Start Client at Logon" is enabled (the installer's finish page starts the app as the user).
   nsExec::ExecToLog 'sc stop ProxyBridgeSvc'
   Sleep 1500
   nsExec::ExecToLog 'schtasks /Delete /F /TN "ProxyBridge"'

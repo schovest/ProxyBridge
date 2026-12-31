@@ -14,8 +14,8 @@ Universal proxy client for Windows applications - route any application through 
     - [GUI Application](#gui-application)
       - [Proxy Settings](#proxy-settings)
       - [Multiple Proxy Configurations](#multiple-proxy-configurations)
-      - [Start with Windows (Task Scheduler)](#start-with-windows-task-scheduler)
-      - [Service Mode (boot-time, no GUI login)](#service-mode-boot-time-no-gui-login)
+      - [Start Client at Logon (Task Scheduler)](#start-client-at-logon-task-scheduler)
+      - [Service Auto-start (boot-time, no GUI login)](#service-auto-start-boot-time-no-gui-login)
       - [Process Rules](#process-rules)
       - [Exporting and Importing Rules](#exporting-and-importing-rules)
       - [Activity Monitoring](#activity-monitoring)
@@ -92,11 +92,12 @@ ProxyBridge supports multiple proxy server configurations simultaneously. Each p
 - Test against multiple proxy endpoints without restarting
 - Assign latency-sensitive apps to a local proxy and others to a remote one
 
-#### Start with Windows (Task Scheduler)
+#### Start Client at Logon (Task Scheduler)
 
-**Settings → Run at Startup** registers a per-user Windows Task Scheduler task named
-`ProxyBridge`. It is not an `HKCU\...\Run` value, so its behavior is explicit and visible in
-Task Scheduler:
+**Settings → Start Client at Logon** (`客户端开机自启`) controls the client startup: it
+registers a per-user Windows Task Scheduler logon task named `ProxyBridge` that runs
+`ProxyBridge.exe --startup`. It is not an `HKCU\...\Run` value, so its behavior is explicit
+and visible in Task Scheduler:
 
 - **Trigger:** At log on of the user who enabled the option. The app needs a desktop for its
   window and notification-area icon, so a boot trigger (session 0, no UI) is not used.
@@ -112,46 +113,62 @@ Task Scheduler:
   manual launch shows the normal UAC prompt; the privileged engine still lives in the
   `ProxyBridgeSvc` service.
 
-**Settings → Start Minimized at Boot** (`开机时最小化`) makes the logon start hide the main
-window and only show the notification-area icon. When it is off, the task opens the main
-window normally.
+**Settings → Start Client Minimized at Logon** (`客户端开机时最小化`) makes the logon start
+hide the main window and only show the notification-area icon. When it is off, the task opens
+the main window normally.
 
-The task is opt-in. Turning **Run at Startup** off deletes it. The app also repairs the task
-if it is missing or points at an old install location. An old `HKCU\...\Run` entry is migrated
-to a task and removed; if it used the old `--minimized` argument, **Start Minimized at Boot**
-is turned on so the upgrade keeps starting in the tray. On a multi-user computer the task name
-is shared, so the user who enabled it last owns the task.
+The task is opt-in. Turning **Start Client at Logon** off deletes it. At client launch the app
+also creates or repairs the task when `StartWithWindows` is true (it recreates the task if it
+is missing or points at an old install location), in either mode; when `StartWithWindows` is
+false the app leaves the task alone. An old `HKCU\...\Run` entry is migrated to a task and
+removed; if it used the old `--minimized` argument, **Start Client Minimized at Logon** is
+turned on so the upgrade keeps starting in the tray. On a multi-user computer the task name is
+shared, so the user who enabled it last owns the task.
 
-If **Service Mode** is on, the logon task and **Start Minimized at Boot** are not used: the
-engine starts in the service at boot, before any user signs in. See the next section.
+Client startup is independent of **Service Auto-start** (next section). Turning Service
+Auto-start on does not remove the `ProxyBridge` logon task and does not change **Start Client at
+Logon** or **Start Client Minimized at Logon**: both options stay enabled and toggleable in
+either mode. With both on, the service starts proxying at boot before any user signs in; at
+logon the client also starts (minimized if chosen), connects to the running service, applies
+the active profile and updates the snapshot; when the client window closes, the service
+rebuilds the engine from the snapshot. These two settings were labeled **Run at Startup** and
+**Start Minimized at Boot** before the rename; the `settings.json` fields (`StartWithWindows` /
+`StartMinimized`) are unchanged. In the Settings menu, the two client startup items and
+Service Auto-start are separated into their own groups.
 
-#### Service Mode (boot-time, no GUI login)
+#### Service Auto-start (boot-time, no GUI login)
 
-**Settings → Service Mode (start at boot)** (`服务模式（开机启动）`) moves the proxy engine
-out of the logon session: `ProxyBridgeSvc` loads a saved snapshot of the active profile when
-Windows starts and keeps proxying before any user signs in, and after the GUI is closed.
+**Settings → Service Auto-start (proxy at boot)** (`服务自启（开机即代理）`) moves the proxy
+engine out of the logon session: `ProxyBridgeSvc` loads a saved snapshot of the active profile
+when Windows starts and keeps proxying before any user signs in, and after the GUI is closed.
+This option was called **Service Mode (start at boot)** (`服务模式（开机启动）`) before the
+rename; the internal `ServiceMode` setting is unchanged.
 
 - When you turn it on, the GUI copies the active profile to
   `%ProgramData%\ProxyBridge\service.pbprofile` and tells the service to own the engine. The
   file contains proxy credentials; the installer creates the folder with an ACL that allows
   only `SYSTEM` and `Administrators`, and the GUI is elevated.
+- The switch only controls the service snapshot and engine ownership. It does not create or
+  delete the `ProxyBridge` logon task and does not change `StartWithWindows` or
+  `StartMinimized`: client startup is a separate per-user setting (previous section).
 - The service reads the snapshot at boot, applies the proxy servers, rules and logging flags,
   and starts the WinDivert engine as `LocalSystem`. No GUI window or notification-area icon is
   required.
-- Opening the GUI while service mode is active connects to the service, applies the GUI's
-  active profile to the engine, and updates the snapshot. Closing the GUI leaves the engine
-  running; the service rebuilds it from the snapshot so a partially applied change cannot be
-  left behind.
-- Service mode is machine-wide. **Run at Startup** and **Start Minimized at Boot** are grayed
-  out while it is on, and the `ProxyBridge` logon task is removed: the service, not the GUI,
-  starts the proxy. Turning service mode off restores those options; the engine stops when the
-  GUI closes, and **Run at Startup** can be enabled again.
-- Service-mode diagnostics are appended to `%ProgramData%\ProxyBridge\service.log` (no GUI
-  client attached); the GUI's Activity Log shows live events when it is connected.
-- Requires the installed `ProxyBridgeSvc` service. The GUI and CLI are elevated, but the
-  service runs as `LocalSystem`.
+- Opening the GUI while service auto-start is active (manually or from the logon task) connects
+  to the service, applies the GUI's active profile to the engine, and updates the snapshot.
+  Closing the GUI leaves the engine running; the service rebuilds it from the snapshot so a
+  partially applied change cannot be left behind.
+- Service auto-start is machine-wide, but **Start Client at Logon** and
+  **Start Client Minimized at Logon** stay enabled and toggleable while it is on. Turning
+  service auto-start off returns engine ownership to the GUI: the engine then stops when the
+  GUI closes, and the client startup settings stay as they were.
+- Service auto-start diagnostics are appended to `%ProgramData%\ProxyBridge\service.log` (no
+  GUI client attached); the GUI's Activity Log shows live events when it is connected.
+- Requires the installed `ProxyBridgeSvc` service (the installer registers it); portable builds
+  without the service cannot turn it on. The GUI and CLI are elevated, but the service runs as
+  `LocalSystem`.
 
-To install or update the service-mode profile from a script (for example a server or a
+To install or update the Service Auto-start profile from a script (for example a server or a
 scheduled task), use the CLI. The service itself is installed by `ProxyBridge-Setup`:
 
 ```powershell
@@ -164,12 +181,14 @@ ProxyBridge_CLI.exe --service-stop
 ProxyBridge_CLI.exe --service-uninstall
 ```
 
-`--service-install` copies the profile to `%ProgramData%\ProxyBridge\service.pbprofile`,
-removes the GUI logon task and restarts `ProxyBridgeSvc` so it loads the profile immediately.
-`--service-stop` only stops the service for now; the profile is kept and is loaded again at
-the next boot/start. `--service-uninstall` removes the service-mode profile and restarts the
-service idle. These commands require Administrator; they do not create or delete the Windows
-service.
+`--service-install` copies the profile to `%ProgramData%\ProxyBridge\service.pbprofile` and
+restarts `ProxyBridgeSvc` so it loads the profile immediately. It does not remove the
+`ProxyBridge` logon task or change the client startup options. `--service-stop` only stops the
+service for now; the profile is kept and is loaded again at the next boot/start.
+`--service-uninstall` removes the Service Auto-start profile and restarts the service idle.
+None of the `--service-*` commands create or delete the client logon task or change the client
+startup settings. These commands require Administrator; they do not create or delete the
+Windows service.
 
 #### Process Rules
 
@@ -365,7 +384,7 @@ ProxyBridge_CLI.exe --profile myconfig.pbprofile --verbose 2
 # Run with full log and connection output
 ProxyBridge_CLI.exe --profile myconfig.pbprofile --verbose 3
 
-# Install/update the profile ProxyBridgeSvc loads at boot (Administrator; restarts the service)
+# Install/update the Service Auto-start profile ProxyBridgeSvc loads at boot (Administrator; restarts the service)
 ProxyBridge_CLI.exe --service-install C:\Users\user\service.pbprofile
 
 # Control/inspect the service
@@ -426,6 +445,7 @@ Commands:
 - `--service-*` commands require Administrator; `--service-status` only reads
 - `--update` and `--version` do not require Administrator
 - `--service-install` restarts `ProxyBridgeSvc`; close an open GUI first
+- `--service-*` commands never create or delete the `ProxyBridge` client logon task
 - Press `Ctrl+C` to stop ProxyBridge cleanly
 - The CLI and `ProxyBridgeCore.dll` must be in the same directory
 

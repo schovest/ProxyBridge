@@ -251,7 +251,7 @@ static bool is_admin(void)
 
 
 // ── Windows service mode ─────────────────────────────────────────────────────
-// The GUI's Settings > Service Mode copies the active profile to
+// The GUI's Settings > Service Auto-start copies the active profile to
 // %ProgramData%\ProxyBridge\service.pbprofile and lets ProxyBridgeSvc load it at boot.
 // The CLI installs/updates that snapshot and controls the service. The Windows service
 // itself is installed by ProxyBridge-Setup; these commands never create/delete it.
@@ -263,23 +263,6 @@ static void service_profile_path(wchar_t* out, int cch)
     wchar_t pd[MAX_PATH] = L"";
     if (!GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH)) pd[0] = 0;
     _snwprintf_s(out, cch, _TRUNCATE, L"%s\\ProxyBridge\\service.pbprofile", pd);
-}
-
-// Service mode replaces the GUI logon task; remove it so a GUI is not started at logon.
-static void remove_logon_task(void)
-{
-    wchar_t sys[MAX_PATH], exe[MAX_PATH + 32], cmd[MAX_PATH * 2];
-    if (!GetSystemDirectoryW(sys, MAX_PATH)) return;
-    _snwprintf_s(exe, ARRAYSIZE(exe), _TRUNCATE, L"%s\\schtasks.exe", sys);
-    _snwprintf_s(cmd, ARRAYSIZE(cmd), _TRUNCATE, L"\"%s\" /Delete /F /TN \"ProxyBridge\"", exe);
-    STARTUPINFOW si; ZeroMemory(&si, sizeof(si)); si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi; ZeroMemory(&pi, sizeof(pi));
-    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-    {
-        WaitForSingleObject(pi.hProcess, 10000);
-        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    }
 }
 
 // WaitNamedPipe does not connect; it just reports whether a client currently owns the control
@@ -411,8 +394,7 @@ static int service_install(const char* profile)
         fprintf(stderr, "The profile is saved; start the service manually to apply it.\n\n");
         return 1;
     }
-    remove_logon_task();
-    printf("Service mode installed. ProxyBridge will apply this profile at boot without a GUI login.\n\n");
+    printf("Service auto-start installed. ProxyBridge will apply this profile at boot without a GUI login.\n\n");
     return 0;
 }
 

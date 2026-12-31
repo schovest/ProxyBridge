@@ -1,8 +1,8 @@
-// ui/startup.h - single-instance guard + "Run at Startup" (Windows Task Scheduler logon task).
+// ui/startup.h - single-instance guard + "Start Client at Logon" (Windows Task Scheduler logon task).
 //
 // Unity-build include: pulled into main.c (uses only Win32 + APP-independent state).
 //
-// "Run at Startup" is implemented as a per-user task in Task Scheduler instead of a
+// "Start Client at Logon" is implemented as a per-user task in Task Scheduler instead of a
 // HKCU\...\Run value. The task is deliberately configured to keep running:
 //   * LogonTrigger for the current user - the GUI needs a desktop and a notification area,
 //     so a boot trigger (session 0) would not work for it;

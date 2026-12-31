@@ -131,8 +131,8 @@ static PBProfile g_profile;
 static wchar_t   g_activeProfile[PB_NAME_MAX] = L"Default";
 static BOOL      g_trafficLog = TRUE, g_closeToTray = TRUE;
 static BOOL      g_proxyEnabled = TRUE;   // main switch; not saved: ProxyBridge always starts enabled
-static BOOL      g_startup = FALSE;   // "Run at Startup" (Task Scheduler logon task really exists)
-static BOOL      g_startMin = FALSE;  // "Start Minimized at Boot" (task starts us in the tray)
+static BOOL      g_startup = FALSE;   // "Start Client at Logon" (logon task really exists)
+static BOOL      g_startMin = FALSE;  // "Start Client Minimized at Logon" (task starts us in the tray)
 static BOOL      g_serviceMode = FALSE; // engine runs in ProxyBridgeSvc from the boot snapshot
 static BOOL      g_usingService = FALSE; // connected to ProxyBridgeSvc (not direct/portable)
 static BOOL      g_logEvery = FALSE;   // log every new connection (no de-duplication); saved per profile
@@ -406,9 +406,15 @@ static void BuildMainMenu(HWND hwnd)
     HMENU settings = CreatePopupMenu();
     AppendMenuW(settings, MF_STRING, IDM_SET_TRAFFICLOG,  T(S_M_TRAFFIC));
     AppendMenuW(settings, MF_STRING, IDM_SET_CLOSETOTRAY, T(S_M_TRAY));
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+    // Client start-at-logon: per-user task that launches this GUI at sign-in. Independent of
+    // the service auto-start below.
     AppendMenuW(settings, MF_STRING, IDM_SET_STARTUP,     T(S_M_STARTUP));
     AppendMenuW(settings, MF_STRING, IDM_SET_STARTMIN,    T(S_M_STARTMIN));
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
+    // Service auto-start: ProxyBridgeSvc loads the boot snapshot and owns the engine.
     AppendMenuW(settings, MF_STRING, IDM_SET_SERVICEMODE, T(S_M_SERVICEMODE));
+    AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
     AppendMenuW(settings, MF_STRING, IDM_SET_AUTOCLEAR,   T(S_M_AUTOCLEAR));
     AppendMenuW(settings, MF_STRING, IDM_SET_LOGALL,      T(S_M_LOGALL));
     AppendMenuW(settings, MF_SEPARATOR, 0, NULL);
@@ -471,7 +477,7 @@ static void RelocalizeUI(HWND hwnd)
     DrawMenuBar(hwnd);
 }
 
-// single-instance + Run at Startup (split out)
+// single-instance + client start-at-logon (split out)
 #include "ui/startup.h"
 
 // tray / layout / menu-checks
@@ -613,10 +619,9 @@ static void SyncMenuChecks(HWND hwnd)
     CheckMenuItem(m, IDM_SET_STARTUP,     MF_BYCOMMAND | (g_startup    ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_STARTMIN,    MF_BYCOMMAND | (g_startMin   ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_SERVICEMODE, MF_BYCOMMAND | (g_serviceMode ? MF_CHECKED : MF_UNCHECKED));
-    // Service mode owns the engine at boot, so the GUI logon task options do not apply while it is on.
+    // Service auto-start only needs the installed service. The client start-at-logon options
+    // are independent and stay enabled while the service owns the engine at boot.
     EnableMenuItem(m, IDM_SET_SERVICEMODE, MF_BYCOMMAND | (g_usingService ? MF_ENABLED : MF_GRAYED));
-    EnableMenuItem(m, IDM_SET_STARTUP,     MF_BYCOMMAND | (g_serviceMode ? MF_GRAYED : MF_ENABLED));
-    EnableMenuItem(m, IDM_SET_STARTMIN,    MF_BYCOMMAND | (g_serviceMode ? MF_GRAYED : MF_ENABLED));
     CheckMenuItem(m, IDM_SET_AUTOCLEAR,   MF_BYCOMMAND | (g_autoClear  ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, IDM_SET_LOGALL,      MF_BYCOMMAND | (g_logEvery   ? MF_CHECKED : MF_UNCHECKED));
     int zh = (_wcsicmp(g_profile.language, L"zh") == 0);
@@ -1005,10 +1010,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 g_serviceMode = TRUE;
                 PB_SetServiceMode(TRUE);
-                // Service mode replaces the logon task: the service owns the engine from now on.
-                StartupDeleteTask();
-                PB_SetStartWithWindows(FALSE);
-                g_startup = FALSE;
+                // The service now owns the engine at boot. The client's start-at-logon task and
+                // settings are a separate concern and stay exactly as the user configured them.
                 SyncMenuChecks(hwnd);
                 MessageBoxW(hwnd, T(S_INFO_SERVICEMODE_ON), APP_TITLE, MB_OK | MB_ICONINFORMATION);
             }
@@ -1027,7 +1030,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case IDM_SET_STARTUP:
-            if (g_serviceMode) return 0;   // grayed while the service owns the engine
             if (g_startup)
             {
                 StartupDeleteTask();
@@ -1046,7 +1048,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             SyncMenuChecks(hwnd); return 0;
         case IDM_SET_STARTMIN:
-            if (g_serviceMode) return 0;   // grayed while the service owns the engine
             g_startMin = !g_startMin;
             PB_SetStartMinimized(g_startMin);
             SyncMenuChecks(hwnd); return 0;
@@ -1152,7 +1153,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        // In service mode the service owns the engine: just disconnect, it keeps proxying.
+        // In service auto-start the service owns the engine: just disconnect, it keeps proxying.
         if (!g_serviceMode && g_api.Stop) g_api.Stop();
         TrayRemove();
         KillTimer(hwnd, TIMER_LOG);
@@ -1249,8 +1250,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
 {
     (void)hPrev;
     g_hInst = hInst;
-    // The logon task passes --startup; the old Run-key entry and manual launches may pass
-    // --minimized. "Start Minimized at Boot" decides whether the task start is hidden.
+    // The client logon task passes --startup; the old Run-key entry and manual launches may
+    // pass --minimized. "Start Client Minimized at Logon" decides whether a task start is hidden.
     BOOL startupLaunch = (cmd && wcsstr(cmd, L"--startup") != NULL);
     BOOL forceMinimized = (cmd && wcsstr(cmd, L"--minimized") != NULL);
     BOOL startMinimized = FALSE;
@@ -1283,9 +1284,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     if (!ConnectEngine())
         return 1;
 
-    // Service mode: ProxyBridgeSvc already owns the engine from the boot snapshot. Query it,
-    // reset the service engine so this GUI can apply its profile without duplicating the
-    // snapshot's rules, and remove the GUI logon task (service mode replaces it).
+    // Service auto-start: ProxyBridgeSvc already owns the engine from the boot snapshot. Query
+    // it and reset the service engine so this GUI can apply its profile without duplicating the
+    // snapshot's rules. Client auto-start is a separate per-user logon task and is synced below
+    // in both modes: service auto-start never removes or disables the client task.
     BOOL startupTaskError = FALSE;
     if (g_usingService)
     {
@@ -1296,18 +1298,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmd, int show)
     {
         if (!IpcEngineReset())
         {
-            MessageBoxW(NULL, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
+            // A logon launch (--startup) exits silently like the already-running case above: the
+            // service keeps proxying from its boot snapshot, so there is nothing to ask the user.
+            if (!startupLaunch) MessageBoxW(NULL, T(S_ERR_SERVICEMODE), APP_TITLE, MB_OK | MB_ICONERROR);
             return 1;
         }
-        StartupDeleteTask();
-        PB_SetStartWithWindows(FALSE);
-        g_startup = FALSE;
     }
-    else
+    // Keep the Task Scheduler entry in sync with the saved preference and with this executable's
+    // path in both modes. An old HKCU Run entry pointing at this copy is migrated to a task and
+    // removed. The client logon task and the service boot snapshot are independent.
     {
-        // Keep the Task Scheduler entry in sync with the saved preference and with this
-        // executable's path. An old HKCU Run entry pointing at this copy is migrated to a
-        // task and removed.
         BOOL wantStartup = PB_GetStartWithWindows() != 0;
         if (StartupMigrateLegacyRun())
         {
